@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 
-<html lang="en">
+<html lang="de">
 
 <head>
 
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>moser.wtf</title>
 
 <style>
@@ -12,10 +13,13 @@
 		height: 100%;
 		padding: 0px;
 		margin: 0px;
+		overflow: hidden;
 	}
-	canvas[resize] {
+	canvas {
+		display: block;
 		width: 100%;
-		height: 95%;
+		height: 100%;
+		touch-action: manipulation;
 	}
 </style>
 
@@ -23,11 +27,9 @@
 
 <body>
 
-<canvas id="moser.wtf" resize></canvas>
+<canvas id="moser.wtf"></canvas>
 
-<script src="paper-full.min.js"></script>
-<script src="moser.wtf.js?2" type="text/paperscript" canvas="moser.wtf"></script>
-<script src="moser.wtf.tree.js" type="text/paperscript" canvas="moser.wtf"></script>
+<script src="moser.wtf.js?3"></script>
 
 </body>
 
