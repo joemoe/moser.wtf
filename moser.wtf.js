@@ -552,17 +552,19 @@ function babyGeometry(p, depthScale) {
 // Lustige Sachen: ab und zu bleibt jemand stehen und macht etwas
 // ---------------------------------------------------------------------------
 var ACTS = {
-	sing:     { dur: 4.5 },
-	karate:   { dur: 3.5, say: ["Hiyaa!", "Hai!", "Kiai!"] },
-	hut:      { dur: 7 },
-	dig:      { dur: 5 },
-	flame:    { dur: 3.8, say: ["WTF!", "FEUER!"] },
-	jump:     { dur: 2.4 },
-	juggle:   { dur: 4.5 },
-	handstand:{ dur: 3.5 },
-	sleep:    { dur: 5.5 },
-	dance:    { dur: 4.5 }
+	sing:     { dur: 4.5, say: ["Lalala ♪", "O sole mio!", "Hört's zu, des is a Hit!", "Mosers san super ♪", "Und jetzt alle!"] },
+	karate:   { dur: 3.5, say: ["Hiyaa!", "Schwarzer Gürtel, Baby!", "Achtung, gefährlich!", "Hai! Hai! Hai!"] },
+	hut:      { dur: 7,   say: ["I bau ma a Hütten.", "Baugenehmigung? Brauch i ned.", "Fast fertig!", "Tadaa! Mein Haus.", "Wer zieht ein?"] },
+	dig:      { dur: 5,   say: ["I grab nach Gold.", "Gleich bin i in Australien.", "Da muss was sein!", "A Loch. Für nix."] },
+	flame:    { dur: 3.8, say: ["FEUER!", "Wer will Grillwürstel?", "I hab alles im Griff!", "Huch, heiß!"] },
+	jump:     { dur: 2.4, say: ["Hopp!", "Schaut's wie hoch!", "Boing boing!"] },
+	juggle:   { dur: 4.5, say: ["Schaut's her!", "Drei Bälle, null Plan.", "Ganz easy.", "Ups... na, passt."] },
+	handstand:{ dur: 3.5, say: ["Die Welt steht Kopf!", "Mir wird schwindlig.", "Ta-daa!"] },
+	sleep:    { dur: 5.5, say: ["Nur kurz die Augen zu...", "Zzz... Moser...", "Ned stören!", "Schnarch."] },
+	dance:    { dur: 4.5, say: ["Disco!", "Shake it!", "Der Moser-Move!", "Tanz mit!"] }
 };
+var babySay = ["dada!", "gaga!", "WAAAH", "brrrr!"];
+var reactions = ["WTF?!", "WTF!", "Was macht der?!", "Moser. WTF", "Typisch Moser.", "Echt jetzt?!", "W.T.F.", "Ohne Worte. WTF.", "WTF²", "Bitte wos?!"];
 var nextAct = 3;
 
 function say(p, text) {
@@ -579,13 +581,34 @@ function startActivity() {
 	p.act = { type: type, t: 0, dur: ACTS[type].dur, seed: Math.floor(rand(1, 1e6)) };
 	p.vel = [0, 0];
 	p.group.wait = Math.max(p.group.wait, p.act.dur + 0.3);
-	if (ACTS[type].say) say(p, pick(ACTS[type].say));
+	p.act.lines = p.cnf.kind === 'baby' ? babySay.slice() : ACTS[type].say.slice().sort(function () { return Math.random() - 0.5; });
+	p.act.sayIdx = 0; p.act.nextSay = 0; p.act.nextReact = 0.6;
 }
 
 // setzt die Pose der Figur, solange sie beschäftigt ist
 function updateActivity(p, dt) {
 	var a = p.act, t = (a.t += dt), u = t / a.dur;
 	var ramp = Math.min(1, t / 0.4, (a.dur - t) / 0.4);
+	// selber ordentlich kommentieren
+	if (t >= a.nextSay && t < a.dur - 0.6) {
+		say(p, a.lines[a.sayIdx++ % a.lines.length]);
+		a.nextSay = t + rand(1.4, 1.9);
+	}
+	// die Umstehenden: je mehr in der Nähe, desto mehr WTF
+	if (t >= a.nextReact) {
+		var near = people.filter(function (q) {
+			return q !== p && !q.hidden && !q.act && !q.fall && Math.hypot(q.pos[0] - p.pos[0], (q.pos[1] - p.pos[1]) * 2) < unit * 4;
+		});
+		if (near.length) {
+			var quiet = near.filter(function (n) { return !bubbles.some(function (b) { return b.person === n; }); });
+			if (quiet.length) {
+				var q = pick(quiet);
+				q.dir = p.pos[0] > q.pos[0] ? 1 : -1;
+				bubbles.push({ person: q, text: pick(reactions), age: 0, life: rand(1.2, 1.8), scale: 1 + Math.min(0.3, near.length * 0.05), seed: Math.floor(rand(1, 1e6)), color: pick(inkColors) });
+			}
+		}
+		a.nextReact = t + Math.max(0.2, 1.6 / Math.max(1, near.length));
+	}
 	p.moving = 0; p.tuck = 0; p.hop = 0; p.rollAngle = 0; p.poseArm = null; p.poseKick = 0;
 	switch (a.type) {
 	case 'sing':
@@ -998,7 +1021,9 @@ function frame(now) {
 	drawLogo();
 	drawHole();
 	people.slice().sort(function (a, b) { return a.pos[1] - b.pos[1]; }).forEach(drawPerson);
-	bubbles.forEach(drawBubble);
+	// wer gerade etwas macht, dessen Kommentar liegt obenauf
+	bubbles.filter(function (b) { return !(b.person && b.person.act); }).forEach(drawBubble);
+	bubbles.filter(function (b) { return b.person && b.person.act; }).forEach(drawBubble);
 
 	requestAnimationFrame(frame);
 }
