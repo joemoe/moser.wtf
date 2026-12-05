@@ -135,27 +135,27 @@ function drawLogo() {
 
 // ---------------------------------------------------------------------------
 // Die Mosers (nur Körperbau, keine Namen)
-// h = Körpergröße relativ zu einem Erwachsenen, hair = Frisur-Strich
+// h = Körpergröße relativ zu einem Erwachsenen, hair = Frisur
 // ---------------------------------------------------------------------------
 var families = [
 	{ members: [
-		{ h: 0.98, kind: 'elder' },
-		{ h: 0.92, kind: 'elder', hair: 'bun' }
+		{ h: 0.98, kind: 'elder', hair: 'wild' },
+		{ h: 0.92, kind: 'elder', hair: 'beehive' }
 	], speed: 0.45 },
 	{ members: [
-		{ h: 1.02, kind: 'adult' },
-		{ h: 0.95, kind: 'adult', hair: 'long' },
-		{ h: 0.96, kind: 'adult', hair: 'long' },
+		{ h: 1.02, kind: 'adult', hair: 'mohawk' },
+		{ h: 0.95, kind: 'adult', hair: 'afro' },
+		{ h: 0.96, kind: 'adult', hair: 'swoosh' },
 		{ h: 0.68, kind: 'kid', hair: 'pigtails' },
-		{ h: 0.60, kind: 'kid', hair: 'pigtails' }
+		{ h: 0.60, kind: 'kid', hair: 'spikes' }
 	], speed: 0.8 },
 	{ members: [
-		{ h: 1.0, kind: 'adult', stroller: true },
-		{ h: 0.94, kind: 'adult', hair: 'long' }
+		{ h: 1.0, kind: 'adult', stroller: true, hair: 'quiff' },
+		{ h: 0.94, kind: 'adult', hair: 'curls' }
 	], speed: 0.65 },
 	{ members: [
-		{ h: 1.03, kind: 'adult' },
-		{ h: 0.95, kind: 'adult', hair: 'long' }
+		{ h: 1.03, kind: 'adult', hair: 'sprout' },
+		{ h: 0.95, kind: 'adult', hair: 'bunTower' }
 	], speed: 0.9 }
 ];
 
@@ -375,13 +375,10 @@ function personGeometry(p, depthScale) {
 	lines.push([leg(-swing + tuck * 1.2, s * 0.05), false]);
 	var body = eggPts(x, bodyCy, rx, ry, 9, 0.25).map(function (pt) { return [sx(pt[0], pt[1]), pt[1]]; });
 	lines.push([body, true]);
+	var hair = hairLines(c.hair, p, headCx, headCy, headR, f);
+	lines = lines.concat(hair.back);
 	lines.push([circlePts(headCx, headCy, headR, 8), true]);
-	// Knollennase und Augen, in Gehrichtung
-	var noseR = headR * (kid ? 0.2 : 0.3);
-	lines.push([circlePts(headCx + headR * 0.95 * f, headCy + headR * 0.12, noseR, 5), true]);
-	lines.push([[[headCx + headR * 0.45 * f, headCy - headR * 0.35], [headCx + headR * 0.45 * f, headCy - headR * 0.12]], false]);
-	lines.push([[[headCx + headR * 0.05 * f, headCy - headR * 0.33], [headCx + headR * 0.05 * f, headCy - headR * 0.1]], false]);
-
+	lines = lines.concat(hair.front);
 	if (c.stroller) {
 		// beide Hände am Kinderwagen, Kinderwagen vor der Person
 		var handle = [x + s * 0.42 * f, y - s * 0.42];
@@ -395,25 +392,101 @@ function personGeometry(p, depthScale) {
 		lines.push([circlePts(bx1 - s * 0.09 * f, y - s * 0.055, s * 0.055, 6), true]);
 		var babyHead = [bx0 + s * 0.15 * f, by - s * 0.04 - Math.max(0, Math.sin(p.phase * 0.13)) * s * 0.03];
 		lines.push([circlePts(babyHead[0], babyHead[1], s * 0.065, 6), true]);
+		lines.push([[[babyHead[0], babyHead[1] - s * 0.06], [babyHead[0] - s * 0.02 * f, babyHead[1] - s * 0.1], [babyHead[0] + s * 0.025 * f, babyHead[1] - s * 0.12], [babyHead[0] + s * 0.01 * f, babyHead[1] - s * 0.09]], false]);
 		p.babyHead = babyHead;
 	} else {
 		lines.push([arm(p.tuck ? 0.2 + p.tuck * 1.6 : 0.2 - swing * 0.9), false]);
 	}
-	if (c.hair === 'long') {
-		lines.push([[[headCx + headR * 0.3 * f, headCy - headR * 0.95], [headCx - headR * 0.6 * f, headCy - headR * 0.9], [headCx - headR * 1.15 * f, headCy + headR * 0.3], [headCx - headR * 1.0 * f, headCy + headR * 1.25]], false]);
-	} else if (c.hair === 'bun') {
-		lines.push([circlePts(headCx - headR * 0.55 * f, headCy - headR * 1.05, headR * 0.36, 5), true]);
-	} else if (c.hair === 'pigtails') {
-		lines.push([circlePts(headCx - headR * 1.05, headCy - headR * 0.35, headR * 0.28, 5), true]);
-		lines.push([circlePts(headCx + headR * 1.05, headCy - headR * 0.35, headR * 0.28, 5), true]);
-	} else if (c.kind === 'adult') {
-		// kurzer Haarbüschel
-		lines.push([[[headCx - headR * 0.4 * f, headCy - headR * 0.9], [headCx - headR * 0.1 * f, headCy - headR * 1.25], [headCx + headR * 0.15 * f, headCy - headR * 0.95]], false]);
-	}
-	p.headTop = [headCx, headCy - headR];
+	p.headTop = [headCx, headCy - headR * 2.3];
 	p.rollCenter = [x, bodyCy];
 	p.size = s;
 	return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Verrückte Frisuren. Gibt {back: [...], front: [...]} zurück (back = hinter dem Kopf)
+// ---------------------------------------------------------------------------
+function hairLines(style, p, hx, hy, R, f) {
+	var back = [], front = [];
+	var trail = -f * R * (0.25 * p.moving + 0.08 * Math.sin(time * 2 + p.wander));
+	var bounce = Math.sin(p.phase * 2) * R * 0.08 * p.moving;
+	// Punkt rund um den Kopf: a in Grad, 0 = Blickrichtung, -90 = oben
+	function P(a, m, tr) {
+		var r = a * Math.PI / 180;
+		return [hx + Math.cos(r) * R * m * f + (tr || 0) * trail, hy + Math.sin(r) * R * m + (tr || 0) * bounce];
+	}
+	var rr = prng(p.id * 977);
+	var i, a;
+	if (style === 'spikes') {
+		var sp = [];
+		for (a = -175, i = 0; a <= -5; a += 17, i++) sp.push(P(a, i % 2 ? 1.8 : 0.95, i % 2));
+		front.push([sp, false]);
+	} else if (style === 'mohawk') {
+		var mh = [];
+		for (a = -160, i = 0; a <= -20; a += 14, i++) mh.push(P(a, i % 2 ? 2.1 : 1.0, i % 2 ? 1.5 : 0));
+		front.push([mh, false]);
+	} else if (style === 'afro') {
+		var af = [];
+		for (i = 0; i < 18; i++) {
+			var aa = i / 18 * Math.PI * 2;
+			var m = i % 2 ? 1.5 : 1.7;
+			af.push([hx - R * 0.15 * f + Math.cos(aa) * R * m + trail * 0.3, hy - R * 0.4 + Math.sin(aa) * R * m * 0.95 + bounce]);
+		}
+		back.push([af, true]);
+	} else if (style === 'beehive') {
+		var bh = eggPts(hx - R * 0.15 * f + trail * 0.3, hy - R * 1.45 + bounce, R * 0.8, R * 1.25, 10, 0.3);
+		back.push([bh, true]);
+		front.push([[[hx - R * 0.5 * f, hy - R * 1.9 + bounce], [hx + R * 0.1 * f, hy - R * 1.4 + bounce], [hx - R * 0.35 * f, hy - R * 1.05 + bounce], [hx + R * 0.2 * f, hy - R * 0.85]], false]);
+	} else if (style === 'wild') {
+		for (i = 0; i < 8; i++) {
+			a = -175 + i * 24 + rr() * 10;
+			front.push([[P(a, 0.95), P(a + (rr() - 0.5) * 50, 1.5 + rr() * 0.3, 0.6), P(a + (rr() - 0.5) * 70, 2.0 + rr() * 0.7, 1.2)], false]);
+		}
+	} else if (style === 'swoosh') {
+		for (i = 0; i < 3; i++) {
+			var o = i * 0.18;
+			front.push([[P(-40 - i * 15, 1.0), P(-100, 1.35 + o, 0.5),
+				[hx - f * R * (1.6 + o), hy - R * (0.9 - o) + trail * 0 + bounce],
+				[hx - f * R * (2.6 + o) + trail * 2, hy - R * (0.3 - o) + Math.sin(time * 4 + i) * R * 0.15 + bounce]], false]);
+		}
+	} else if (style === 'pigtails') {
+		[-1, 1].forEach(function (sd) {
+			var tip = [hx + sd * R * 1.6 + trail, hy - R * 1.3 + bounce * 2];
+			front.push([[[hx + sd * R * 0.7, hy - R * 0.7], [hx + sd * R * 1.2, hy - R * 1.2 + bounce], tip], false]);
+			front.push([circlePts(tip[0] + sd * R * 0.25, tip[1] - R * 0.2, R * 0.38, 6), true]);
+		});
+	} else if (style === 'quiff') {
+		front.push([[P(-160, 1.0), P(-110, 1.7, 0.4), P(-55, 2.2, 0.8), [hx + f * R * 1.7, hy - R * 1.5 + bounce], [hx + f * R * 1.45, hy - R * 1.0 + bounce], [hx + f * R * 1.15, hy - R * 1.3 + bounce]], false]);
+		front.push([[P(-140, 1.0), P(-90, 1.45, 0.4), P(-45, 1.6, 0.6)], false]);
+	} else if (style === 'curls') {
+		[-165, -125, -85, -45, -10].forEach(function (ca, k) {
+			var c = P(ca, 1.15, 0.5);
+			back.push([circlePts(c[0], c[1], R * (0.38 + (k % 2) * 0.08), 6), true]);
+		});
+		var c2 = P(170, 1.1, 1);
+		back.push([circlePts(c2[0], c2[1] + R * 0.5, R * 0.36, 6), true]);
+	} else if (style === 'sprout') {
+		var top = [hx + trail * 1.5, hy - R * 2.1 + bounce * 2];
+		front.push([[P(-90, 0.95), [hx + trail * 0.6, hy - R * 1.5], top], false]);
+		front.push([circlePts(top[0] + R * 0.3 * f, top[1] - R * 0.15, R * 0.32, 6), true]);
+	} else if (style === 'bunTower') {
+		[[1.3, 0.48], [2.05, 0.38], [2.65, 0.28], [3.1, 0.18]].forEach(function (b, k) {
+			back.push([circlePts(hx + trail * k * 0.7, hy - R * b[0] + bounce * k, R * b[1], 6), true]);
+		});
+	} else if (style === 'flame') {
+		var fl = [];
+		for (i = 0; i < 4; i++) {
+			a = -160 + i * 40;
+			fl.push(P(a, 0.95));
+			var t = P(a + 20, 1.0);
+			fl.push([t[0] + trail * 1.5, t[1] - R * (1.4 + 0.5 * Math.sin(time * 6 + i * 1.7)) + bounce]);
+		}
+		fl.push(P(-5, 0.95));
+		front.push([fl, false]);
+	}
+	// Haar-Flächen in der zweiten Farbe füllen, damit sie sich vom Kopf abheben
+	back.concat(front).forEach(function (l) { l[2] = 1; });
+	return { back: back, front: front };
 }
 
 var boilTick = 0;
@@ -438,7 +511,7 @@ function drawPerson(p) {
 		ctx.strokeStyle = p.colors[run];
 		ctx.lineWidth = 2;
 		for (var i = 0; i < lines.length; i++) {
-			strokeSmooth(jitter(lines[i][0], r, amt), lines[i][1], FILLED && run === 0 ? p.colors[0] : null);
+			strokeSmooth(jitter(lines[i][0], r, amt), lines[i][1], FILLED && run === 0 ? p.colors[lines[i][2] || 0] : null);
 		}
 	}
 	if (rotating) ctx.restore();
