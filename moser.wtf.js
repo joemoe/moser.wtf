@@ -24,9 +24,8 @@ function lum(hex) {
 // Farbe mit dem stärksten Kontrast zum Hintergrund, für lesbare Sprechblasen
 var strongInk = inkColors.slice().sort(function (a, b) { return Math.abs(lum(b) - lum(bgColor)) - Math.abs(lum(a) - lum(bgColor)); })[0];
 
-// Variante "gefüllt": unterste Strichschicht gefüllt, Figuren rollen auch hoch/runter
-// (aktiv mit moser.wtf/#gefuellt)
-var FILLED = window.MOSER_VARIANT === 'gefuellt' || /gefuellt/.test(location.hash);
+// unterste Strichschicht gefüllt, Figuren schlagen auch Purzelbäume hoch/runter
+var FILLED = true;
 
 var canvas = document.getElementById('moser.wtf');
 var ctx = canvas.getContext('2d');
@@ -150,8 +149,9 @@ var families = [
 		{ h: 0.60, kind: 'kid', hair: 'spikes' }
 	], speed: 0.8 },
 	{ members: [
-		{ h: 1.0, kind: 'adult', stroller: true, hair: 'quiff' },
-		{ h: 0.94, kind: 'adult', hair: 'curls' }
+		{ h: 1.0, kind: 'adult', hair: 'quiff' },
+		{ h: 0.94, kind: 'adult', hair: 'curls' },
+		{ h: 0.3, kind: 'baby', hair: 'babycurl' }
 	], speed: 0.65 },
 	{ members: [
 		{ h: 1.03, kind: 'adult', hair: 'sprout' },
@@ -248,8 +248,42 @@ function updateGroups(dt) {
 function updatePeople(dt, t) {
 	var R = unit * 0.55;
 	people.forEach(function (p) {
+		if (p.hidden) return;
 		var g = p.group;
 		var kid = p.cnf.kind === 'kid';
+		// ins Loch fallen
+		if (p.fall) {
+			p.fall = Math.min(1, p.fall + dt * 2.2);
+			if (hole) { p.pos[0] += (hole.x - p.pos[0]) * Math.min(1, dt * 8); p.pos[1] += (hole.y - p.pos[1]) * Math.min(1, dt * 8); }
+			p.rollAngle = (p.rollAngle || 0) + dt * 9 * p.dir; p.tuck = 1;
+			if (p.fall >= 1) p.hidden = true;
+			return;
+		}
+		// aus dem Loch hüpfen
+		if (p.emerge) {
+			p.emerge = Math.min(1, p.emerge + dt * 1.6);
+			p.pos[0] += p.vel[0] * dt * (1 - p.emerge);
+			p.pos[1] += p.vel[1] * dt * (1 - p.emerge);
+			p.hop = Math.sin(Math.PI * p.emerge) * unit * 0.9;
+			p.rollAngle = p.emerge * Math.PI * 2 * p.dir; p.tuck = Math.sin(Math.PI * p.emerge);
+			if (p.emerge >= 1) { p.emerge = 0; p.hop = 0; p.rollAngle = 0; p.tuck = 0; p.vel = [0, 0]; g.pos = p.pos.slice(); g.wait = rand(0.3, 1.2); }
+			return;
+		}
+		if (scene === 'emerging') { p.moving = 0; return; }
+		if (scene === 'sucking' && hole) {
+			// alle rennen zum Loch
+			var hx = hole.x - p.pos[0], hy = hole.y - p.pos[1];
+			var hd = Math.hypot(hx, hy * 2);
+			var sp = unit * (kid ? 2.4 : 2.0);
+			p.vel[0] += (hx / Math.max(hd, 1) * sp - p.vel[0]) * Math.min(1, dt * 4);
+			p.vel[1] += (hy / Math.max(hd, 1) * sp - p.vel[1]) * Math.min(1, dt * 4);
+			p.pos[0] += p.vel[0] * dt; p.pos[1] += p.vel[1] * dt;
+			if (Math.abs(p.vel[0]) > unit * 0.05) p.dir = p.vel[0] > 0 ? 1 : -1;
+			p.flipping = false; p.rollAngle = 0; p.tuck = 0; p.hop = 0;
+			p.moving = 1; p.phase += Math.hypot(p.vel[0], p.vel[1]) * dt / (unit * 0.1);
+			if (hd < hole.r * 0.7 && hole.r > holeMax() * 0.5) { p.fall = 0.001; bubbles = bubbles.filter(function (b) { return b.person !== p; }); if (Math.random() < 0.5) shout(p); }
+			return;
+		}
 		// lose Formation, jede Person schlendert ein bisschen eigen (nur seitlich)
 		var wob = kid ? 0.3 : 0.1;
 		var tx = g.pos[0] + p.slot[0] * unit + Math.sin(t * 0.4 + p.wander) * wob * unit;
@@ -268,7 +302,7 @@ function updatePeople(dt, t) {
 		// Ausweichen: Figuren anderer Gruppen machen einen Schritt zur Seite
 		// (in die Tiefe, also hoch/runter) und bremsen ein wenig
 		people.forEach(function (q) {
-			if (q.group === g) return;
+			if (q.group === g || q.hidden || q.emerge) return;
 			var ox = p.pos[0] - q.pos[0], oy = (p.pos[1] - q.pos[1]) * 2;
 			var od = Math.hypot(ox, oy);
 			if (od >= R) return;
@@ -286,7 +320,7 @@ function updatePeople(dt, t) {
 
 		// Purzelbaum: zusammenrollen, einmal überschlagen, auf den Füßen landen,
 		// kurz stehen, nächster Purzelbaum
-		if (!p.flipping && g.roll && !p.cnf.stroller && vertical && speed > unit * 0.15) {
+		if (!p.flipping && g.roll && p.cnf.kind !== 'baby' && vertical && speed > unit * 0.15) {
 			p.flipping = true; p.flipU = 0;
 		}
 		if (p.flipping) {
@@ -306,7 +340,7 @@ function updatePeople(dt, t) {
 			p.rollAngle = 0; p.tuck = 0; p.hop = 0;
 			p.moving = Math.min(1, speed / (unit * 0.12));
 			// Schrittfrequenz: kurze Beine machen schnellere Schritte
-			p.phase += speed * dt / (unit * p.cnf.h * 0.09);
+			p.phase += speed * dt / (unit * (p.cnf.kind === 'baby' ? 0.12 : p.cnf.h * 0.09));
 		}
 		p.pos[0] += p.vel[0] * dt;
 		p.pos[1] += p.vel[1] * dt;
@@ -329,6 +363,7 @@ function eggPts(cx, cy, rx, ry, n, topNarrow) {
 
 function personGeometry(p, depthScale) {
 	var c = p.cnf;
+	if (c.kind === 'baby') return babyGeometry(p, depthScale);
 	var s = unit * c.h * depthScale;   // Körpergröße in px
 	var kid = c.kind === 'kid';
 	var elder = c.kind === 'elder';
@@ -343,7 +378,7 @@ function personGeometry(p, depthScale) {
 	var rx = s * (elder ? 0.2 : (kid ? 0.17 : 0.18));
 	var ry = s * (kid ? 0.2 : 0.24);
 	var headR = s * (kid ? 0.2 : 0.17);
-	var lean = elder ? 0.22 : (c.stroller ? 0.12 : 0);
+	var lean = elder ? 0.22 : 0;
 	// Vorbeugen: je höher, desto weiter nach vorne
 	function sx(px, py) { return px + (hipY - py) * lean * f; }
 
@@ -379,24 +414,7 @@ function personGeometry(p, depthScale) {
 	lines = lines.concat(hair.back);
 	lines.push([circlePts(headCx, headCy, headR, 8), true]);
 	lines = lines.concat(hair.front);
-	if (c.stroller) {
-		// beide Hände am Kinderwagen, Kinderwagen vor der Person
-		var handle = [x + s * 0.42 * f, y - s * 0.42];
-		lines.push([[shoulder, [shoulder[0] + s * 0.14 * f, shoulder[1] + s * 0.06], handle], false]);
-		var bx0 = x + s * 0.48 * f, bx1 = x + s * 0.92 * f, by = y - s * 0.34, bb = y - s * 0.12;
-		lines.push([[handle, [bx0, by]], false]);
-		var basket = [[bx0, by], [bx0 + s * 0.02 * f, bb], [bx1 - s * 0.04 * f, bb], [bx1, by - s * 0.02]];
-		lines.push([basket, false]);
-		lines.push([[[bx1, by - s * 0.02], [bx1 - s * 0.05 * f, by - s * 0.2], [bx0 + s * 0.18 * f, by - s * 0.1]], false]);
-		lines.push([circlePts(bx0 + s * 0.09 * f, y - s * 0.055, s * 0.055, 6), true]);
-		lines.push([circlePts(bx1 - s * 0.09 * f, y - s * 0.055, s * 0.055, 6), true]);
-		var babyHead = [bx0 + s * 0.15 * f, by - s * 0.04 - Math.max(0, Math.sin(p.phase * 0.13)) * s * 0.03];
-		lines.push([circlePts(babyHead[0], babyHead[1], s * 0.065, 6), true]);
-		lines.push([[[babyHead[0], babyHead[1] - s * 0.06], [babyHead[0] - s * 0.02 * f, babyHead[1] - s * 0.1], [babyHead[0] + s * 0.025 * f, babyHead[1] - s * 0.12], [babyHead[0] + s * 0.01 * f, babyHead[1] - s * 0.09]], false]);
-		p.babyHead = babyHead;
-	} else {
-		lines.push([arm(p.tuck ? 0.2 + p.tuck * 1.6 : 0.2 - swing * 0.9), false]);
-	}
+	lines.push([arm(p.tuck ? 0.2 + p.tuck * 1.6 : 0.2 - swing * 0.9), false]);
 	p.headTop = [headCx, headCy - headR * 2.3];
 	p.rollCenter = [x, bodyCy];
 	p.size = s;
@@ -473,6 +491,8 @@ function hairLines(style, p, hx, hy, R, f) {
 		[[1.3, 0.48], [2.05, 0.38], [2.65, 0.28], [3.1, 0.18]].forEach(function (b, k) {
 			back.push([circlePts(hx + trail * k * 0.7, hy - R * b[0] + bounce * k, R * b[1], 6), true]);
 		});
+	} else if (style === 'babycurl') {
+		front.push([[P(-90, 0.95), P(-100, 1.5, 0.6), P(-60, 1.7, 0.8), P(-40, 1.35, 0.8), P(-75, 1.3, 0.6)], false]);
 	} else if (style === 'flame') {
 		var fl = [];
 		for (i = 0; i < 4; i++) {
@@ -489,17 +509,56 @@ function hairLines(style, p, hx, hy, R, f) {
 	return { back: back, front: front };
 }
 
+// krabbelndes Baby, auf allen vieren
+function babyGeometry(p, depthScale) {
+	var B = unit * 0.3 * depthScale;
+	var x = p.pos[0], y = p.pos[1], f = p.dir;
+	var m = p.moving;
+	var bob = Math.abs(Math.sin(p.phase)) * B * 0.05 * m;
+	var bodyC = [x, y - B * 0.62 - bob];
+	var lines = [];
+	function limb(bx, sw, isLeg) {
+		var top = [bx, bodyC[1] + B * 0.15];
+		var gx = bx + sw * B * 0.28 * m;
+		if (isLeg) {
+			// Knie am Boden, Fuß nach hinten
+			return [top, [gx, y - B * 0.05], [gx - f * B * 0.35, y - B * 0.12 - Math.max(0, sw) * B * 0.1]];
+		}
+		var lift = Math.max(0, -sw) * B * 0.12 * m;
+		return [top, [gx + f * B * 0.05, y - B * 0.3 - lift], [gx + f * B * 0.12, y - lift]];
+	}
+	var ph = Math.sin(p.phase);
+	lines.push([limb(x - f * B * 0.35, -ph * f, true), false]);
+	lines.push([limb(x + f * B * 0.35, ph * f, false), false]);
+	lines.push([eggPts(bodyC[0], bodyC[1], B * 0.6, B * 0.36, 9, 0.1), true]);
+	lines.push([limb(x - f * B * 0.25, ph * f, true), false]);
+	lines.push([limb(x + f * B * 0.45, -ph * f, false), false]);
+	var hc = [x + f * B * 0.78, y - B * 0.85 - bob * 1.5];
+	var hr = B * 0.38;
+	var hair = hairLines(p.cnf.hair, p, hc[0], hc[1], hr, f);
+	lines = lines.concat(hair.back);
+	lines.push([circlePts(hc[0], hc[1], hr, 8), true]);
+	lines = lines.concat(hair.front);
+	p.headTop = [hc[0], hc[1] - hr * 1.6];
+	p.rollCenter = bodyC;
+	p.size = B * 2.2;
+	return lines;
+}
+
 var boilTick = 0;
 
 function drawPerson(p) {
+	if (p.hidden) return;
 	var b = bounds();
 	var depth = 0.8 + 0.35 * Math.max(0, Math.min(1, (p.pos[1] - b.y0) / (b.y1 - b.y0)));
 	var lines = personGeometry(p, depth);
 	var amt = Math.max(0.8, p.size * 0.012);
-	var rotating = Math.abs(p.rollAngle || 0) > 0.001 || (p.hop || 0) > 0.01;
+	var rotating = Math.abs(p.rollAngle || 0) > 0.001 || (p.hop || 0) > 0.01 || p.fall || p.emerge;
 	if (rotating) {
 		var c = p.rollCenter;
 		ctx.save();
+		var sc = p.fall ? 1 - p.fall : (p.emerge ? Math.min(1, 0.3 + p.emerge * 1.5) : 1);
+		if (sc !== 1) { ctx.translate(p.pos[0], p.pos[1]); ctx.scale(sc, sc); ctx.translate(-p.pos[0], -p.pos[1]); }
 		ctx.translate(c[0], c[1] - (p.hop || 0));
 		ctx.rotate(p.rollAngle || 0);
 		ctx.translate(-c[0], -c[1]);
@@ -524,7 +583,7 @@ var fontStack = '"Chalkboard SE", "Segoe Print", "Bradley Hand", "Comic Sans MS"
 
 function shout(p, forced) {
 	if (bubbles.some(function (b) { return b.person === p; })) return;
-	var baby = p.cnf.stroller && Math.random() < 0.25;
+	var baby = p.cnf.kind === 'baby';
 	bubbles.push({
 		person: p,
 		baby: baby,
@@ -537,11 +596,11 @@ function shout(p, forced) {
 }
 
 function drawBubble(bub) {
-	var p = bub.person;
-	var anchor = bub.baby && p.babyHead ? [p.babyHead[0], p.babyHead[1] - p.size * 0.06] : [p.headTop[0], p.headTop[1] - p.size * 0.04];
+	var p = bub.person || { dir: bub.side, colors: [bub.color], headTop: bub.pos, size: unit };
+	var anchor = [p.headTop[0], p.headTop[1] - p.size * 0.04];
 	var pop = Math.min(1, bub.age / 0.15);
 	var fade = Math.min(1, (bub.life - bub.age) / 0.3);
-	var fs = Math.max(14, unit * (bub.baby ? 0.2 : 0.26)) * (0.6 + 0.4 * pop);
+	var fs = Math.max(14, unit * (bub.baby ? 0.2 : 0.26) * (bub.scale || 1)) * (0.6 + 0.4 * pop);
 	ctx.font = 'bold ' + fs + 'px ' + fontStack;
 	var tw = ctx.measureText(bub.text).width;
 	var padX = fs * 0.55, padY = fs * 0.45;
@@ -585,17 +644,105 @@ function drawBubble(bub) {
 	ctx.globalAlpha = 1;
 }
 
-// Klick / Tipp: die nächste Person ruft etwas
+// ---------------------------------------------------------------------------
+// Das Loch: Klick -> Loch geht auf, alle fallen hinein, Loch geht zu,
+// nur noch WTF-Sprechblasen. Nächster Klick -> neues Loch, alle kommen raus.
+// ---------------------------------------------------------------------------
+var scene = 'out';          // out | sucking | gone | emerging
+var hole = null;            // { x, y, r, open }
+var nextStorm = 0, emergeIdx = 0, nextEmerge = 0;
+
+function holeMax() { return unit * 0.75; }
+
+function openHole(x, y) {
+	hole = { x: x, y: y, r: 0, open: true, seed: Math.floor(rand(1, 1e6)) };
+}
+
+function updateHole(dt) {
+	if (!hole) return;
+	var target = hole.open ? holeMax() : 0;
+	hole.r += (target - hole.r) * Math.min(1, dt * (hole.open ? 5 : 4));
+	if (!hole.open && hole.r < 1) {
+		hole = null;
+		if (scene === 'sucking') { scene = 'gone'; nextStorm = time; }
+		else if (scene === 'emerging') scene = 'out';
+	}
+}
+
+function updateScene(dt) {
+	if (scene === 'sucking' && hole && hole.open) {
+		if (people.every(function (p) { return p.hidden; })) hole.open = false;
+	}
+	if (scene === 'gone' && time > nextStorm) {
+		// nur noch WTF
+		var b = { x0: 10, x1: W - 10, y0: 70, y1: H - 10 };
+		bubbles.push({
+			person: null,
+			pos: [rand(b.x0, b.x1), rand(b.y0 + unit * 0.6, b.y1)],
+			side: Math.random() < 0.5 ? -1 : 1,
+			text: Math.random() < 0.6 ? pick(["WTF!", "WTF?!", "WTF", "wtf"]) : pick(shouts),
+			scale: rand(0.7, 1.8),
+			age: 0,
+			life: rand(1.5, 3.5),
+			seed: Math.floor(rand(1, 1e6)),
+			color: pick(inkColors)
+		});
+		nextStorm = time + rand(0.03, 0.1);
+	}
+	if (scene === 'emerging' && hole && hole.r > holeMax() * 0.8) {
+		if (emergeIdx < people.length && time > nextEmerge) {
+			var p = people[emergeIdx++];
+			p.hidden = false; p.fall = 0;
+			p.emerge = 0.001;
+			p.pos = [hole.x, hole.y];
+			// Sprung Richtung eigener Gruppe
+			var gx = p.group.pos[0] + p.slot[0] * unit, gy = p.group.pos[1] + p.slot[1] * unit;
+			p.vel = [(gx - hole.x) * 3, (gy - hole.y) * 3];
+			p.dir = gx >= hole.x ? 1 : -1;
+			nextEmerge = time + rand(0.12, 0.3);
+		}
+		if (emergeIdx >= people.length && people.every(function (p) { return !p.emerge; })) {
+			hole.open = false;
+			groups.forEach(function (g) { g.target = nextTarget(g.pos); g.wait = rand(0, 1.5); });
+		}
+	}
+}
+
 canvas.addEventListener('pointerdown', function (e) {
 	var rect = canvas.getBoundingClientRect();
 	var mx = e.clientX - rect.left, my = e.clientY - rect.top;
-	var best = null, bestD = Infinity;
-	people.forEach(function (p) {
-		var d = Math.hypot(p.pos[0] - mx, p.pos[1] - p.size * 0.5 - my);
-		if (d < bestD) { bestD = d; best = p; }
-	});
-	if (best) shout(best, true);
+	if (scene === 'out') {
+		scene = 'sucking';
+		openHole(mx, my);
+		groups.forEach(function (g) { g.wait = 0; });
+	} else if (scene === 'gone') {
+		scene = 'emerging';
+		openHole(mx, my);
+		emergeIdx = 0; nextEmerge = time + 0.4;
+		// Gruppen sammeln sich rund ums neue Loch
+		groups.forEach(function (g) {
+			var b = bounds();
+			g.pos = [Math.max(b.x0, Math.min(b.x1, mx + rand(-3.5, 3.5) * unit)), Math.max(b.y0, Math.min(b.y1, my + rand(-1.5, 1.5) * unit))];
+			g.target = g.pos.slice();
+			g.wait = 99; g.roll = false;
+		});
+	}
 });
+
+function drawHole() {
+	if (!hole || hole.r < 0.5) return;
+	var r = prng(hole.seed + boilTick);
+	var pts = [];
+	for (var i = 0; i < 14; i++) {
+		var a = i / 14 * Math.PI * 2;
+		pts.push([hole.x + Math.cos(a) * hole.r * (0.9 + r() * 0.2), hole.y + Math.sin(a) * hole.r * 0.38 * (0.9 + r() * 0.2)]);
+	}
+	ctx.lineWidth = 2;
+	ctx.strokeStyle = strongInk;
+	strokeSmooth(pts, true, 'rgba(0,0,0,0.75)');
+	ctx.strokeStyle = inkColors[0];
+	strokeSmooth(jitter(pts, r, 2), true);
+}
 
 // ---------------------------------------------------------------------------
 // Größe & Loop
@@ -631,18 +778,22 @@ function frame(now) {
 	time += dt;
 	boilTick = Math.floor(time * 8);   // Linien "zittern" 8x pro Sekunde
 
-	updateGroups(dt);
+	if (scene === 'out') updateGroups(dt);
 	updatePeople(dt, time);
+	updateHole(dt);
+	updateScene(dt);
 
-	if (time > nextShout) {
-		shout(pick(people));
-		nextShout = time + rand(1.5, 4.5);
+	var visible = people.filter(function (p) { return !p.hidden && !p.fall; });
+	if (time > nextShout && visible.length && scene !== 'gone') {
+		shout(pick(visible));
+		nextShout = time + (scene === 'sucking' ? rand(0.2, 0.5) : rand(1.5, 4.5));
 	}
 	bubbles.forEach(function (b) { b.age += dt; });
 	bubbles = bubbles.filter(function (b) { return b.age < b.life; });
 
 	ctx.clearRect(0, 0, W, H);
 	drawLogo();
+	drawHole();
 	people.slice().sort(function (a, b) { return a.pos[1] - b.pos[1]; }).forEach(drawPerson);
 	bubbles.forEach(drawBubble);
 
