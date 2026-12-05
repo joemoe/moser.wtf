@@ -276,7 +276,7 @@ function updateGroups(dt) {
 			g.target = g.roll ? rollTarget(g.pos) : nextTarget(g.pos);
 			g.wait = Math.random() < 0.6 ? rand(0.8, 4) : 0;
 		} else {
-			g.pos = [g.pos[0] + dx / d * step, g.pos[1] + dy / d * step];
+			g.pos = [g.pos[0] + dx / d * step * (g.roll ? 2 : 1), g.pos[1] + dy / d * step * (g.roll ? 2 : 1)];
 		}
 	});
 }
@@ -334,7 +334,7 @@ function updatePeople(dt, t) {
 			var maxVy = Math.max(Math.abs(dvx) * 0.35, maxV * 0.08);
 			dvy = Math.max(-maxVy, Math.min(maxVy, dvy));
 		} else {
-			dvx *= 0.5; dvy *= 1.3;
+			dvx *= 0.5; dvy *= 2.2;   // Purzelbäume sind schnell
 		}
 		// Ausweichen: Figuren anderer Gruppen machen einen Schritt zur Seite
 		// (in die Tiefe, also hoch/runter) und bremsen ein wenig
@@ -361,14 +361,14 @@ function updatePeople(dt, t) {
 			p.flipping = true; p.flipU = 0;
 		}
 		if (p.flipping) {
-			var flipLen = unit * p.cnf.h * 0.55;
+			var flipLen = unit * p.cnf.h * 0.4;
 			p.flipU += speed * dt / flipLen;
 			var u = Math.min(1, p.flipU);
 			var e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
 			p.rollAngle = e * Math.PI * 2 * (p.vel[1] >= 0 ? 1 : -1) * p.dir;
-			p.tuck = Math.min(1, Math.sin(Math.PI * u) * 1.6);
-			p.hop = Math.sin(Math.PI * u) * unit * p.cnf.h * 0.12;
-			if (p.flipU >= 1.35 || (p.flipU >= 1 && !(g.roll && vertical && speed > unit * 0.15))) {
+			p.tuck = Math.min(1, Math.sin(Math.PI * u) * 4);   // fast die ganze Zeit eingerollt
+			p.hop = Math.sin(Math.PI * u) * unit * p.cnf.h * 0.06;
+			if (p.flipU >= 1.08 || (p.flipU >= 1 && !(g.roll && vertical && speed > unit * 0.15))) {
 				p.flipping = false; p.rollAngle = 0; p.tuck = 0; p.hop = 0;
 			}
 			if (p.flipU >= 1) { p.vel[0] *= 0.8; p.vel[1] *= 0.8; }   // kurz stehen nach der Landung
@@ -410,10 +410,10 @@ function personGeometry(p, depthScale) {
 	var bob = Math.abs(Math.cos(p.phase)) * 0.02 * s * p.moving;
 
 	var tuck = p.tuck || 0;
-	var legLen = s * (kid ? 0.17 : 0.2) * (1 - 0.5 * tuck);
+	var legLen = s * (kid ? 0.17 : 0.2) * (1 - 0.65 * tuck);
 	var hipY = y - legLen - bob;
 	var rx = s * (elder ? 0.2 : (kid ? 0.17 : 0.18));
-	var ry = s * (kid ? 0.2 : 0.24);
+	var ry = s * (kid ? 0.2 : 0.24) * (1 - 0.2 * tuck);   // eingerollt: runder
 	var headR = s * (kid ? 0.2 : 0.17);
 	var lean = elder ? 0.22 : 0;
 	// Vorbeugen: je höher, desto weiter nach vorne
@@ -421,7 +421,8 @@ function personGeometry(p, depthScale) {
 
 	var bodyCy = hipY - ry * 0.7;
 	var bodyTop = bodyCy - ry;
-	var headCx = sx(x, bodyTop - headR * 0.6), headCy = bodyTop - headR * 0.6;
+	var headCy = bodyTop - headR * (0.6 - 0.45 * tuck);   // Kopf einziehen
+	var headCx = sx(x, headCy) + tuck * headR * 0.35 * f;
 
 	function leg(a, off) {
 		var hx = x + off * f;
