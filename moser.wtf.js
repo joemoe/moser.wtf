@@ -24,6 +24,10 @@ function lum(hex) {
 // Farbe mit dem stärksten Kontrast zum Hintergrund, für lesbare Sprechblasen
 var strongInk = inkColors.slice().sort(function (a, b) { return Math.abs(lum(b) - lum(bgColor)) - Math.abs(lum(a) - lum(bgColor)); })[0];
 
+// Variante "gefüllt": unterste Strichschicht gefüllt, Figuren rollen auch hoch/runter
+// (aktiv mit moser.wtf/#gefuellt)
+var FILLED = window.MOSER_VARIANT === 'gefuellt' || /gefuellt/.test(location.hash);
+
 var canvas = document.getElementById('moser.wtf');
 var ctx = canvas.getContext('2d');
 var W = 0, H = 0, unit = 100;
@@ -46,7 +50,7 @@ function prng(seed) {
 }
 
 // Catmull-Rom durch alle Punkte (wie paper.js smooth({type:'catmull-rom'}))
-function strokeSmooth(pts, closed) {
+function strokeSmooth(pts, closed, fill) {
 	var n = pts.length;
 	if (n < 2) return;
 	ctx.beginPath();
@@ -63,6 +67,7 @@ function strokeSmooth(pts, closed) {
 			p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
 			p2[0], p2[1]);
 	}
+	if (fill && closed) { ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
 	ctx.stroke();
 }
 
@@ -214,6 +219,15 @@ function buildPeople() {
 	});
 }
 
+// Rollziel: fast senkrecht nach oben oder unten
+function rollTarget(from) {
+	var b = bounds();
+	var up = from[1] - b.y0, down = b.y1 - from[1];
+	var ty = up > down ? rand(b.y0, from[1] - up * 0.5) : rand(from[1] + down * 0.5, b.y1);
+	var tx = Math.max(b.x0, Math.min(b.x1, from[0] + rand(-0.2, 0.2) * Math.abs(ty - from[1])));
+	return [tx, ty];
+}
+
 function updateGroups(dt) {
 	groups.forEach(function (g) {
 		if (g.wait > 0) { g.wait -= dt; return; }
@@ -222,7 +236,8 @@ function updateGroups(dt) {
 		var step = g.speed * unit * dt;
 		if (d < step) {
 			g.pos = g.target.slice();
-			g.target = nextTarget(g.pos);
+			g.roll = FILLED && Math.random() < 0.35;
+			g.target = g.roll ? rollTarget(g.pos) : nextTarget(g.pos);
 			g.wait = Math.random() < 0.6 ? rand(0.8, 4) : 0;
 		} else {
 			g.pos = [g.pos[0] + dx / d * step, g.pos[1] + dy / d * step];
@@ -243,8 +258,12 @@ function updatePeople(dt, t) {
 		var dl = Math.hypot(dvx, dvy);
 		if (dl > maxV) { dvx = dvx / dl * maxV; dvy = dvy / dl * maxV; }
 		// hoch/runter höchstens ein Drittel so schnell wie seitwärts
-		var maxVy = Math.max(Math.abs(dvx) * 0.35, maxV * 0.08);
-		dvy = Math.max(-maxVy, Math.min(maxVy, dvy));
+		if (!g.roll) {
+			var maxVy = Math.max(Math.abs(dvx) * 0.35, maxV * 0.08);
+			dvy = Math.max(-maxVy, Math.min(maxVy, dvy));
+		} else {
+			dvx *= 0.5; dvy *= 1.3;
+		}
 		var k = Math.min(1, dt * 2.5);
 		p.vel[0] += (dvx - p.vel[0]) * k;
 		p.vel[1] += (dvy - p.vel[1]) * k;
@@ -253,6 +272,17 @@ function updatePeople(dt, t) {
 		var speed = Math.hypot(p.vel[0], p.vel[1]);
 		p.moving = Math.min(1, speed / (unit * 0.12));
 		if (Math.abs(p.vel[0]) > unit * 0.08) p.dir = p.vel[0] > 0 ? 1 : -1;
+		// Rollen: wenn es vor allem hoch/runter geht, kugelt die Figur
+		var rolling = g.roll && !p.cnf.stroller && Math.abs(p.vel[1]) > Math.abs(p.vel[0]) && speed > unit * 0.1;
+		p.rollAmt = (p.rollAmt || 0) + ((rolling ? 1 : 0) - (p.rollAmt || 0)) * Math.min(1, dt * 4);
+		p.rollAngle = p.rollAngle || 0;
+		if (rolling) {
+			p.rollAngle += p.vel[1] * dt / (unit * p.cnf.h * 0.3) * (p.dir || 1);
+		} else {
+			var upright = Math.round(p.rollAngle / (Math.PI * 2)) * Math.PI * 2;
+			p.rollAngle += (upright - p.rollAngle) * Math.min(1, dt * 5);
+		}
+		if (rolling) { p.moving = 0; return; }
 		// Schrittfrequenz: kurze Beine machen schnellere Schritte
 		p.phase += speed * dt / (unit * p.cnf.h * 0.09);
 	});
@@ -366,6 +396,14 @@ function drawPerson(p) {
 	var depth = 0.8 + 0.35 * Math.max(0, Math.min(1, (p.pos[1] - b.y0) / (b.y1 - b.y0)));
 	var lines = personGeometry(p, depth);
 	var amt = Math.max(0.8, p.size * 0.012);
+	var rotating = Math.abs(p.rollAngle || 0) > 0.001;
+	if (rotating) {
+		var cy = p.pos[1] - p.size * 0.42;
+		ctx.save();
+		ctx.translate(p.pos[0], cy);
+		ctx.rotate(p.rollAngle);
+		ctx.translate(-p.pos[0], -cy);
+	}
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
 	for (var run = 0; run < 2; run++) {
@@ -373,9 +411,10 @@ function drawPerson(p) {
 		ctx.strokeStyle = p.colors[run];
 		ctx.lineWidth = 2;
 		for (var i = 0; i < lines.length; i++) {
-			strokeSmooth(jitter(lines[i][0], r, amt), lines[i][1]);
+			strokeSmooth(jitter(lines[i][0], r, amt), lines[i][1], FILLED && run === 0 ? p.colors[0] : null);
 		}
 	}
+	if (rotating) ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
