@@ -246,6 +246,7 @@ function updateGroups(dt) {
 }
 
 function updatePeople(dt, t) {
+	var R = unit * 0.55;
 	people.forEach(function (p) {
 		var g = p.group;
 		var kid = p.cnf.kind === 'kid';
@@ -264,27 +265,51 @@ function updatePeople(dt, t) {
 		} else {
 			dvx *= 0.5; dvy *= 1.3;
 		}
+		// Ausweichen: Figuren anderer Gruppen machen einen Schritt zur Seite
+		// (in die Tiefe, also hoch/runter) und bremsen ein wenig
+		people.forEach(function (q) {
+			if (q.group === g) return;
+			var ox = p.pos[0] - q.pos[0], oy = (p.pos[1] - q.pos[1]) * 2;
+			var od = Math.hypot(ox, oy);
+			if (od >= R) return;
+			var push = (1 - od / R) * maxV * 2.2;
+			var side = Math.abs(oy) > 0.5 ? Math.sign(oy) : (p.id < q.id ? -1 : 1);
+			dvy += side * push;
+			dvx += Math.sign(ox || 1) * push * 0.35;
+		});
 		var k = Math.min(1, dt * 2.5);
 		p.vel[0] += (dvx - p.vel[0]) * k;
 		p.vel[1] += (dvy - p.vel[1]) * k;
+		var speed = Math.hypot(p.vel[0], p.vel[1]);
+		var vertical = Math.abs(p.vel[1]) > Math.abs(p.vel[0]) * 1.2;
+		if (Math.abs(p.vel[0]) > unit * 0.08 && !p.flipping) p.dir = p.vel[0] > 0 ? 1 : -1;
+
+		// Purzelbaum: zusammenrollen, einmal überschlagen, auf den Füßen landen,
+		// kurz stehen, nächster Purzelbaum
+		if (!p.flipping && g.roll && !p.cnf.stroller && vertical && speed > unit * 0.15) {
+			p.flipping = true; p.flipU = 0;
+		}
+		if (p.flipping) {
+			var flipLen = unit * p.cnf.h * 0.55;
+			p.flipU += speed * dt / flipLen;
+			var u = Math.min(1, p.flipU);
+			var e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
+			p.rollAngle = e * Math.PI * 2 * (p.vel[1] >= 0 ? 1 : -1) * p.dir;
+			p.tuck = Math.min(1, Math.sin(Math.PI * u) * 1.6);
+			p.hop = Math.sin(Math.PI * u) * unit * p.cnf.h * 0.12;
+			if (p.flipU >= 1.35 || (p.flipU >= 1 && !(g.roll && vertical && speed > unit * 0.15))) {
+				p.flipping = false; p.rollAngle = 0; p.tuck = 0; p.hop = 0;
+			}
+			if (p.flipU >= 1) { p.vel[0] *= 0.8; p.vel[1] *= 0.8; }   // kurz stehen nach der Landung
+			p.moving = 0;
+		} else {
+			p.rollAngle = 0; p.tuck = 0; p.hop = 0;
+			p.moving = Math.min(1, speed / (unit * 0.12));
+			// Schrittfrequenz: kurze Beine machen schnellere Schritte
+			p.phase += speed * dt / (unit * p.cnf.h * 0.09);
+		}
 		p.pos[0] += p.vel[0] * dt;
 		p.pos[1] += p.vel[1] * dt;
-		var speed = Math.hypot(p.vel[0], p.vel[1]);
-		p.moving = Math.min(1, speed / (unit * 0.12));
-		if (Math.abs(p.vel[0]) > unit * 0.08) p.dir = p.vel[0] > 0 ? 1 : -1;
-		// Rollen: wenn es vor allem hoch/runter geht, kugelt die Figur
-		var rolling = g.roll && !p.cnf.stroller && Math.abs(p.vel[1]) > Math.abs(p.vel[0]) && speed > unit * 0.1;
-		p.rollAmt = (p.rollAmt || 0) + ((rolling ? 1 : 0) - (p.rollAmt || 0)) * Math.min(1, dt * 4);
-		p.rollAngle = p.rollAngle || 0;
-		if (rolling) {
-			p.rollAngle += p.vel[1] * dt / (unit * p.cnf.h * 0.3) * (p.dir || 1);
-		} else {
-			var upright = Math.round(p.rollAngle / (Math.PI * 2)) * Math.PI * 2;
-			p.rollAngle += (upright - p.rollAngle) * Math.min(1, dt * 5);
-		}
-		if (rolling) { p.moving = 0; return; }
-		// Schrittfrequenz: kurze Beine machen schnellere Schritte
-		p.phase += speed * dt / (unit * p.cnf.h * 0.09);
 	});
 }
 
@@ -312,7 +337,8 @@ function personGeometry(p, depthScale) {
 	var swing = Math.sin(p.phase) * 0.6 * p.moving * (elder ? 0.6 : 1);
 	var bob = Math.abs(Math.cos(p.phase)) * 0.02 * s * p.moving;
 
-	var legLen = s * (kid ? 0.17 : 0.2);
+	var tuck = p.tuck || 0;
+	var legLen = s * (kid ? 0.17 : 0.2) * (1 - 0.5 * tuck);
 	var hipY = y - legLen - bob;
 	var rx = s * (elder ? 0.2 : (kid ? 0.17 : 0.18));
 	var ry = s * (kid ? 0.2 : 0.24);
@@ -329,7 +355,7 @@ function personGeometry(p, depthScale) {
 		var hx = x + off * f;
 		var knee = [hx + Math.sin(a) * legLen * 0.5 * f, hipY + Math.cos(a) * legLen * 0.5];
 		var bend = Math.max(0, -Math.sin(p.phase + (a > 0 ? 0 : Math.PI))) * 0.6 * p.moving;
-		var a2 = a - bend;
+		var a2 = a - bend - tuck * 2.0;
 		var foot = [knee[0] + Math.sin(a2) * legLen * 0.5 * f, knee[1] + Math.cos(a2) * legLen * 0.5];
 		var toe = [foot[0] + s * 0.07 * f, foot[1]];
 		return [[hx, hipY - s * 0.02], knee, foot, toe];
@@ -345,8 +371,8 @@ function personGeometry(p, depthScale) {
 	}
 
 	var lines = [];   // [punkte, geschlossen]
-	lines.push([leg(swing, -s * 0.05), false]);
-	lines.push([leg(-swing, s * 0.05), false]);
+	lines.push([leg(swing + tuck * 1.4, -s * 0.05), false]);
+	lines.push([leg(-swing + tuck * 1.2, s * 0.05), false]);
 	var body = eggPts(x, bodyCy, rx, ry, 9, 0.25).map(function (pt) { return [sx(pt[0], pt[1]), pt[1]]; });
 	lines.push([body, true]);
 	lines.push([circlePts(headCx, headCy, headR, 8), true]);
@@ -371,7 +397,7 @@ function personGeometry(p, depthScale) {
 		lines.push([circlePts(babyHead[0], babyHead[1], s * 0.065, 6), true]);
 		p.babyHead = babyHead;
 	} else {
-		lines.push([arm(0.2 - swing * 0.9), false]);
+		lines.push([arm(p.tuck ? 0.2 + p.tuck * 1.6 : 0.2 - swing * 0.9), false]);
 	}
 	if (c.hair === 'long') {
 		lines.push([[[headCx + headR * 0.3 * f, headCy - headR * 0.95], [headCx - headR * 0.6 * f, headCy - headR * 0.9], [headCx - headR * 1.15 * f, headCy + headR * 0.3], [headCx - headR * 1.0 * f, headCy + headR * 1.25]], false]);
@@ -385,6 +411,7 @@ function personGeometry(p, depthScale) {
 		lines.push([[[headCx - headR * 0.4 * f, headCy - headR * 0.9], [headCx - headR * 0.1 * f, headCy - headR * 1.25], [headCx + headR * 0.15 * f, headCy - headR * 0.95]], false]);
 	}
 	p.headTop = [headCx, headCy - headR];
+	p.rollCenter = [x, bodyCy];
 	p.size = s;
 	return lines;
 }
@@ -396,13 +423,13 @@ function drawPerson(p) {
 	var depth = 0.8 + 0.35 * Math.max(0, Math.min(1, (p.pos[1] - b.y0) / (b.y1 - b.y0)));
 	var lines = personGeometry(p, depth);
 	var amt = Math.max(0.8, p.size * 0.012);
-	var rotating = Math.abs(p.rollAngle || 0) > 0.001;
+	var rotating = Math.abs(p.rollAngle || 0) > 0.001 || (p.hop || 0) > 0.01;
 	if (rotating) {
-		var cy = p.pos[1] - p.size * 0.42;
+		var c = p.rollCenter;
 		ctx.save();
-		ctx.translate(p.pos[0], cy);
-		ctx.rotate(p.rollAngle);
-		ctx.translate(-p.pos[0], -cy);
+		ctx.translate(c[0], c[1] - (p.hop || 0));
+		ctx.rotate(p.rollAngle || 0);
+		ctx.translate(-c[0], -c[1]);
 	}
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
