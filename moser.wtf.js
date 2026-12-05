@@ -2,7 +2,8 @@
 "use strict";
 
 // ---------------------------------------------------------------------------
-// Farben: wie bisher eine zufällige Palette, Hintergrund zufällig daraus
+// Farben: wie bisher eine zufällige Palette, Hintergrund zufällig daraus.
+// Alle Strichfarben werden so angepasst, dass sie sich vom Hintergrund abheben.
 // ---------------------------------------------------------------------------
 var colorPalettes = [
 	["fff275","ff8c42","ff3c38","a23e48","6c8ead"],
@@ -13,16 +14,51 @@ var colorPalettes = [
 	["c9f0ff","eafffd","efeff0","d5cad6","6b5e62"]
 ];
 var palette = colorPalettes[Math.floor(Math.random() * colorPalettes.length)];
-var bgIndex = Math.floor(Math.random() * palette.length);
-var bgColor = '#' + palette[bgIndex];
-var inkColors = palette.filter(function (c, i) { return i !== bgIndex; }).map(function (c) { return '#' + c; });
-document.body.style.backgroundColor = bgColor;
-function lum(hex) {
-	var v = parseInt(hex.slice(1), 16);
-	return [v >> 16 & 255, v >> 8 & 255, v & 255].reduce(function (a, c, i) { return a + c * [0.299, 0.587, 0.114][i]; }, 0);
+
+// Kontrast nach WCAG
+function rgb(hex) { var v = parseInt(hex.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; }
+function hex(c) { return '#' + c.map(function (x) { return ('0' + Math.round(x).toString(16)).slice(-2); }).join(''); }
+function relLum(hexc) {
+	return rgb(hexc).map(function (c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); })
+		.reduce(function (a, c, i) { return a + c * [0.2126, 0.7152, 0.0722][i]; }, 0);
 }
+function contrast(a, b) { var la = relLum(a), lb = relLum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); }
+function toHsl(hexc) {
+	var c = rgb(hexc).map(function (x) { return x / 255; });
+	var mx = Math.max.apply(null, c), mn = Math.min.apply(null, c), l = (mx + mn) / 2, h = 0, sat = 0, d = mx - mn;
+	if (d) {
+		sat = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+		h = mx === c[0] ? (c[1] - c[2]) / d + (c[1] < c[2] ? 6 : 0) : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+		h /= 6;
+	}
+	return [h, sat, l];
+}
+function fromHsl(h, sat, l) {
+	function f(n) { var k = (n + h * 12) % 12, a = sat * Math.min(l, 1 - l); return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); }
+	return hex([f(0), f(8), f(4)]);
+}
+// Helligkeit verschieben (Farbton und Sättigung bleiben), bis sich die Farbe klar vom Hintergrund abhebt
+function ensureContrast(c, bg, min) {
+	if (contrast(c, bg) >= min) return c;
+	var hsl = toHsl(c), best = null;
+	[-1, 1].forEach(function (dir) {
+		for (var l = hsl[2]; l >= 0 && l <= 1; l += dir * 0.02) {
+			var m = fromHsl(hsl[0], Math.max(hsl[1], 0.35), l);
+			if (contrast(m, bg) >= min) { var dist = Math.abs(l - hsl[2]); if (!best || dist < best.d) best = { c: m, d: dist }; break; }
+		}
+	});
+	return best ? best.c : (relLum(bg) > 0.18 ? '#000000' : '#ffffff');
+}
+// Hintergrund: eine der beiden Farben der Palette, von denen sich die anderen am besten abheben
+var bgRank = palette.map(function (c, i) {
+	return { i: i, sc: palette.reduce(function (a, d) { return a + Math.min(contrast('#' + c, '#' + d), 4.5); }, 0) };
+}).sort(function (a, b) { return b.sc - a.sc; });
+var bgIndex = bgRank[Math.floor(Math.random() * 2)].i;
+var bgColor = '#' + palette[bgIndex];
+var inkColors = palette.filter(function (c, i) { return i !== bgIndex; }).map(function (c) { return ensureContrast('#' + c, bgColor, 3); });
+document.body.style.backgroundColor = bgColor;
 // Farbe mit dem stärksten Kontrast zum Hintergrund, für lesbare Sprechblasen
-var strongInk = inkColors.slice().sort(function (a, b) { return Math.abs(lum(b) - lum(bgColor)) - Math.abs(lum(a) - lum(bgColor)); })[0];
+var strongInk = ensureContrast(inkColors.slice().sort(function (a, b) { return contrast(b, bgColor) - contrast(a, bgColor); })[0], bgColor, 6);
 
 // unterste Strichschicht gefüllt, Figuren schlagen auch Purzelbäume hoch/runter
 var FILLED = true;
@@ -118,7 +154,7 @@ function buildLogo() {
 						oy + (p[1] + rand(-charCnf.randomness, charCnf.randomness)) * scale
 					];
 				});
-				logoStrokes.push({ pts: pts, color: '#' + palette[run % palette.length] });
+				logoStrokes.push({ pts: pts, color: inkColors[run % inkColors.length] });
 			}
 		}
 	}
@@ -607,7 +643,7 @@ function updateActivity(p, dt) {
 				bubbles.push({ person: q, text: pick(reactions), age: 0, life: rand(1.2, 1.8), scale: 1 + Math.min(0.3, near.length * 0.05), seed: Math.floor(rand(1, 1e6)), color: pick(inkColors) });
 			}
 		}
-		a.nextReact = t + Math.max(0.2, 1.6 / Math.max(1, near.length));
+		a.nextReact = t + Math.max(0.35, 1.8 / Math.max(1, near.length));
 	}
 	p.moving = 0; p.tuck = 0; p.hop = 0; p.rollAngle = 0; p.poseArm = null; p.poseKick = 0;
 	switch (a.type) {
@@ -820,53 +856,154 @@ function shout(p, forced) {
 	});
 }
 
-function drawBubble(bub) {
-	var p = bub.person || { dir: bub.side, colors: [bub.color], headTop: bub.pos, size: unit };
-	var anchor = [p.headTop[0], p.headTop[1] - p.size * 0.04];
-	var pop = Math.min(1, bub.age / 0.15);
-	var fade = Math.min(1, (bub.life - bub.age) / 0.3);
-	var fs = Math.max(14, unit * (bub.baby ? 0.2 : 0.26) * (bub.scale || 1)) * (0.6 + 0.4 * pop);
+// ---------------------------------------------------------------------------
+// Sprechblasen an freie Stellen legen
+// ---------------------------------------------------------------------------
+function bubbleMetrics(bub) {
+	var fs = Math.max(14, unit * (bub.baby ? 0.2 : 0.26) * (bub.scale || 1));
 	ctx.font = 'bold ' + fs + 'px ' + fontStack;
 	var tw = ctx.measureText(bub.text).width;
-	var padX = fs * 0.55, padY = fs * 0.45;
-	var bw = tw + padX * 2, bh = fs + padY * 2;
-	var side = p.dir;
-	var bx = anchor[0] + (side > 0 ? fs * 0.3 : -bw - fs * 0.3);
-	var by = anchor[1] - bh - fs * 0.6;
-	bx = Math.max(4, Math.min(W - bw - 4, bx));
-	by = Math.max(4, by);
+	return { fs: fs, bw: tw + fs * 1.1, bh: fs * 1.9 };
+}
+
+function bubbleAnchor(bub) {
+	if (!bub.person) return bub.pos;
+	var p = bub.person;
+	return [p.headTop[0], p.headTop[1] - p.size * 0.04];
+}
+
+function overlap(a, b) {
+	var w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+	var h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+	return w > 0 && h > 0 ? w * h : 0;
+}
+
+// Flächen, die frei bleiben sollen: Figuren, und bei Aktionen die ganze "Bühne"
+function obstacles() {
+	var obs = [];
+	people.forEach(function (q) {
+		if (q.hidden || !q.size) return;
+		var s = q.size, x = q.pos[0], y = q.pos[1] - (q.hop || 0);
+		obs.push([x - s * 0.45, y - s * 1.25, s * 0.9, s * 1.25]);
+		if (q.act) {
+			var x0 = Math.min(x - s * 0.5, x + q.dir * s * 1.5), x1 = Math.max(x + s * 0.5, x + q.dir * s * 1.5);
+			obs.push([x0, y - s * 1.8, x1 - x0, s * 1.8]);
+		}
+	});
+	if (hole) obs.push([hole.x - hole.r, hole.y - hole.r * 0.4, hole.r * 2, hole.r * 0.8]);
+	return obs;
+}
+
+var CAND_ANG = [-90, -60, -120, -35, -145, -10, -170, 10, 170];
+var CAND_DIST = [1.0, 1.6, 2.3, 3.1];
+
+function layoutBubbles(dt) {
+	var obs = obstacles();
+	var placed = [];
+	var list = bubbles.filter(function (b) { return b.person; });
+	// zuerst die Kommentare der Aktiven, dann die älteren Blasen (die behalten ihren Platz)
+	list.sort(function (a, b) { return ((b.person.act ? 1 : 0) - (a.person.act ? 1 : 0)) || (b.age - a.age); });
+	list.forEach(function (bub) {
+		var m = bubbleMetrics(bub), an = bubbleAnchor(bub);
+		var best = null;
+		function score(cx, cy, d) {
+			var rect = [cx - m.bw / 2, cy - m.bh / 2, m.bw, m.bh], area = m.bw * m.bh, sc = 0;
+			obs.forEach(function (o) { sc += overlap(rect, o) / area * 8; });
+			placed.forEach(function (o) { sc += overlap(rect, o) / area * 14; });
+			var off = Math.max(0, 6 - rect[0]) + Math.max(0, rect[0] + rect[2] - W + 6) + Math.max(0, 6 - rect[1]) + Math.max(0, rect[1] + rect[3] - H + 6);
+			sc += off / unit * 6;
+			sc += d * 0.35;
+			if (bub.target) sc += Math.hypot(cx - bub.target[0], cy - bub.target[1]) / unit * 0.6;
+			return { sc: sc, c: [cx, cy], rect: rect };
+		}
+		CAND_DIST.forEach(function (d) {
+			CAND_ANG.forEach(function (a) {
+				var rad = a * Math.PI / 180;
+				var cx = an[0] + Math.cos(rad) * (d * unit * 0.55 + m.bw * 0.5 * Math.abs(Math.cos(rad)));
+				var cy = an[1] + Math.sin(rad) * (d * unit * 0.45 + m.bh * 0.5) - m.bh * 0.1;
+				var r = score(cx, cy, d);
+				if (!best || r.sc < best.sc) best = r;
+			});
+		});
+		if (bub.target) {
+			// nur umziehen, wenn der neue Platz deutlich besser ist
+			var cur = score(bub.target[0], bub.target[1], 0.6);
+			if (cur.sc <= best.sc + 0.4) best = cur;
+		}
+		bub.target = best.c;
+		if (!bub.cur) bub.cur = best.c.slice();
+		var k = Math.min(1, dt * 8);
+		bub.cur = [bub.cur[0] + (best.c[0] - bub.cur[0]) * k, bub.cur[1] + (best.c[1] - bub.cur[1]) * k];
+		placed.push(best.rect);
+	});
+}
+
+function drawBubble(bub) {
+	var m = bubbleMetrics(bub), an = bubbleAnchor(bub);
+	var pop = Math.min(1, bub.age / 0.15);
+	var fade = Math.min(1, (bub.life - bub.age) / 0.3);
+	var sc = 0.6 + 0.4 * pop;
+	var fs = m.fs * sc, bw = m.bw * sc, bh = m.bh * sc;
+	var c = bub.cur || [an[0] + (bub.side || 1) * bw * 0.3, an[1] - bh * 1.1];
+	var bx = c[0] - bw / 2, by = c[1] - bh / 2;
+	var col2 = bub.person ? bub.person.colors[0] : bub.color;
 
 	ctx.globalAlpha = fade;
 	var r = prng(bub.seed + Math.floor(bub.age * 10));
 	var rad = Math.min(bh / 2, fs * 0.6);
 	var outline = [
-		[bx + rad, by], [bx + bw / 2, by - 1], [bx + bw - rad, by], [bx + bw, by + bh / 2], [bx + bw - rad, by + bh],
-		[Math.max(bx + rad, Math.min(bx + bw - rad, anchor[0] + side * fs * 0.6)), by + bh],
-		anchor,
-		[Math.max(bx + rad, Math.min(bx + bw - rad, anchor[0] + side * fs * 0.1)), by + bh],
-		[bx + rad, by + bh], [bx, by + bh / 2]
+		[bx + rad, by], [bx + bw / 2, by - 1], [bx + bw - rad, by], [bx + bw, by + bh / 2],
+		[bx + bw - rad, by + bh], [bx + bw / 2, by + bh + 1], [bx + rad, by + bh], [bx, by + bh / 2]
 	];
-	// Füllung in Hintergrundfarbe, damit der Text lesbar bleibt
-	ctx.fillStyle = bgColor;
-	ctx.beginPath();
-	ctx.moveTo(outline[0][0], outline[0][1]);
-	for (var i = 1; i < outline.length; i++) ctx.lineTo(outline[i][0], outline[i][1]);
-	ctx.closePath();
-	ctx.fill();
+	// Zipfel von der Blase zur Person
+	var vx = an[0] - c[0], vy = an[1] - c[1], vl = Math.hypot(vx, vy) || 1;
+	vx /= vl; vy /= vl;
+	var tEdge = Math.min((bw / 2) / Math.max(Math.abs(vx), 1e-3), (bh / 2) / Math.max(Math.abs(vy), 1e-3));
+	var wdt = Math.min(fs * 0.35, bw * 0.2);
+	var base = [c[0] + vx * tEdge * 0.8, c[1] + vy * tEdge * 0.8];
+	var tail = [[base[0] - vy * wdt, base[1] + vx * wdt], an, [base[0] + vy * wdt, base[1] - vx * wdt]];
+	var showTail = vl > tEdge + 4;
 	ctx.lineWidth = 2;
-	for (var run = 0; run < 2; run++) {
-		ctx.strokeStyle = run === 0 ? strongInk : p.colors[0];
-		strokeSmooth(jitter(outline, r, 2), true);
+	if (showTail) {
+		ctx.strokeStyle = strongInk;
+		strokePoly(tail, bgColor);
 	}
+	ctx.strokeStyle = strongInk;
+	strokeSmooth(jitter(outline, r, 2), true, bgColor);
+	ctx.strokeStyle = col2;
+	strokeSmooth(jitter(outline, r, 2), true);
+	if (showTail) {
+		// Ansatz des Zipfels übermalen, damit er mit der Blase verschmilzt
+		var inner = [c[0] + vx * tEdge * 0.6, c[1] + vy * tEdge * 0.6];
+		var b2 = [c[0] + vx * (tEdge + 3), c[1] + vy * (tEdge + 3)];
+		ctx.fillStyle = bgColor;
+		ctx.beginPath();
+		ctx.moveTo(inner[0] - vy * wdt * 0.8, inner[1] + vx * wdt * 0.8);
+		ctx.lineTo(b2[0] - vy * wdt * 0.6, b2[1] + vx * wdt * 0.6);
+		ctx.lineTo(b2[0] + vy * wdt * 0.6, b2[1] - vx * wdt * 0.6);
+		ctx.lineTo(inner[0] + vy * wdt * 0.8, inner[1] - vx * wdt * 0.8);
+		ctx.closePath();
+		ctx.fill();
+	}
+	ctx.font = 'bold ' + fs + 'px ' + fontStack;
 	ctx.fillStyle = strongInk;
 	ctx.textBaseline = 'middle';
 	ctx.save();
-	ctx.translate(bx + bw / 2, by + bh / 2);
-	ctx.rotate((r() - 0.5) * 0.12);
+	ctx.translate(c[0], c[1]);
+	ctx.rotate((r() - 0.5) * 0.1);
 	ctx.textAlign = 'center';
 	ctx.fillText(bub.text, 0, 0);
 	ctx.restore();
 	ctx.globalAlpha = 1;
+}
+
+function strokePoly(pts, fill) {
+	ctx.beginPath();
+	ctx.moveTo(pts[0][0], pts[0][1]);
+	for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+	ctx.closePath();
+	if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+	ctx.stroke();
 }
 
 // ---------------------------------------------------------------------------
@@ -1021,6 +1158,7 @@ function frame(now) {
 	drawLogo();
 	drawHole();
 	people.slice().sort(function (a, b) { return a.pos[1] - b.pos[1]; }).forEach(drawPerson);
+	layoutBubbles(dt);
 	// wer gerade etwas macht, dessen Kommentar liegt obenauf
 	bubbles.filter(function (b) { return !(b.person && b.person.act); }).forEach(drawBubble);
 	bubbles.filter(function (b) { return b.person && b.person.act; }).forEach(drawBubble);
