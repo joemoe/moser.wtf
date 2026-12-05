@@ -17,6 +17,12 @@ var bgIndex = Math.floor(Math.random() * palette.length);
 var bgColor = '#' + palette[bgIndex];
 var inkColors = palette.filter(function (c, i) { return i !== bgIndex; }).map(function (c) { return '#' + c; });
 document.body.style.backgroundColor = bgColor;
+function lum(hex) {
+	var v = parseInt(hex.slice(1), 16);
+	return [v >> 16 & 255, v >> 8 & 255, v & 255].reduce(function (a, c, i) { return a + c * [0.299, 0.587, 0.114][i]; }, 0);
+}
+// Farbe mit dem stärksten Kontrast zum Hintergrund, für lesbare Sprechblasen
+var strongInk = inkColors.slice().sort(function (a, b) { return Math.abs(lum(b) - lum(bgColor)) - Math.abs(lum(a) - lum(bgColor)); })[0];
 
 var canvas = document.getElementById('moser.wtf');
 var ctx = canvas.getContext('2d');
@@ -88,15 +94,16 @@ var charPaths = {
 	't': [[0, 0], [10, 0], [5, 0], [5, 10]],
 	'f': [[10, 0], [0, 0], [0, 5], [10, 5], [0, 5], [0, 10]]
 };
-var charCnf = { runs: 5, repaintChar: 4, randomness: 2, charWidth: 10, charHeight: 10, charSpace: 5 };
+var charCnf = { runs: 4, repaintChar: 2, randomness: 2, charWidth: 10, charHeight: 10, charSpace: 5 };
 var logoStrokes = [];
 
 function buildLogo() {
 	logoStrokes = [];
 	var totalUnits = string.length * (charCnf.charWidth + charCnf.charSpace) - charCnf.charSpace;
-	var scale = W * 0.6 / totalUnits;
-	var ox = (W - totalUnits * scale) / 2;
-	var oy = (H - charCnf.charHeight * scale) / 2;
+	var logoW = Math.max(130, Math.min(260, W * 0.22));
+	var scale = logoW / totalUnits;
+	var ox = Math.max(14, W * 0.02) + charCnf.randomness * scale;
+	var oy = Math.max(14, W * 0.02) + charCnf.randomness * scale;
 	for (var run = 0; run < charCnf.runs; run++) {
 		for (var i = 0; i < string.length; i++) {
 			for (var j = 0; j < charCnf.repaintChar; j++) {
@@ -127,7 +134,7 @@ function drawLogo() {
 // ---------------------------------------------------------------------------
 var families = [
 	{ members: [
-		{ h: 0.98, kind: 'elder', cane: true },
+		{ h: 0.98, kind: 'elder' },
 		{ h: 0.92, kind: 'elder', hair: 'bun' }
 	], speed: 0.45 },
 	{ members: [
@@ -156,36 +163,50 @@ var bubbles = [];
 var nextShout = 0;
 
 function bounds() {
-	var m = unit * 0.9;
-	return { x0: m, x1: W - m, y0: unit * 1.3, y1: H - unit * 0.15 };
+	var m = unit * 1.4;
+	return { x0: m, x1: W - m, y0: unit * 1.1, y1: H - unit * 0.1 };
 }
 
-function randomTarget() {
+function randomPoint() {
 	var b = bounds();
 	return [rand(b.x0, b.x1), rand(b.y0, b.y1)];
+}
+
+// neues Ziel: vor allem seitwärts, nur flach nach oben/unten
+function nextTarget(from) {
+	var b = bounds();
+	var tx = rand(b.x0, b.x1);
+	if (Math.abs(tx - from[0]) < (b.x1 - b.x0) * 0.25) {
+		tx = from[0] < (b.x0 + b.x1) / 2 ? rand(from[0] + (b.x1 - b.x0) * 0.25, b.x1) : rand(b.x0, from[0] - (b.x1 - b.x0) * 0.25);
+		tx = Math.max(b.x0, Math.min(b.x1, tx));
+	}
+	var maxDy = Math.abs(tx - from[0]) * 0.25;
+	var ty = Math.max(b.y0, Math.min(b.y1, from[1] + rand(-maxDy, maxDy)));
+	return [tx, ty];
 }
 
 function buildPeople() {
 	people = []; groups = [];
 	var id = 1;
 	families.forEach(function (fam, fi) {
-		var start = randomTarget();
-		var g = { pos: start.slice(), target: randomTarget(), wait: rand(0, 2), speed: fam.speed, members: [] };
+		var start = randomPoint();
+		var g = { pos: start.slice(), target: nextTarget(start), wait: rand(0, 2), speed: fam.speed, members: [] };
 		var n = fam.members.length;
 		fam.members.forEach(function (m, mi) {
 			var p = {
 				id: id++,
 				cnf: m,
 				group: g,
-				slot: [(mi - (n - 1) / 2) * 0.55 + rand(-0.1, 0.1), rand(-0.25, 0.25)],
-				pos: [start[0] + (mi - (n - 1) / 2) * unit * 0.5, start[1] + rand(-10, 10)],
+				slot: [(mi - (n - 1) / 2) * 0.45 + rand(-0.08, 0.08), rand(-0.15, 0.15)],
+				pos: [start[0] + (mi - (n - 1) / 2) * unit * 0.45, start[1] + rand(-5, 5)],
+				vel: [0, 0],
 				phase: rand(0, Math.PI * 2),
 				dir: Math.random() < 0.5 ? -1 : 1,
 				moving: 0,
 				wander: rand(0, 100),
 				colors: [inkColors[(fi * 2 + mi) % inkColors.length], inkColors[(fi * 2 + mi + 1) % inkColors.length]]
 			};
-			if (m.kind === 'kid') p.slot[1] += 0.2;
+			if (m.kind === 'kid') p.slot[1] += 0.12;
 			people.push(p);
 			g.members.push(p);
 		});
@@ -195,47 +216,62 @@ function buildPeople() {
 
 function updateGroups(dt) {
 	groups.forEach(function (g) {
-		if (g.wait > 0) { g.wait -= dt; g.moving = false; return; }
+		if (g.wait > 0) { g.wait -= dt; return; }
 		var dx = g.target[0] - g.pos[0], dy = g.target[1] - g.pos[1];
 		var d = Math.hypot(dx, dy);
 		var step = g.speed * unit * dt;
 		if (d < step) {
-			g.pos = g.target;
-			g.target = randomTarget();
-			g.wait = Math.random() < 0.6 ? rand(0.5, 4) : 0;
+			g.pos = g.target.slice();
+			g.target = nextTarget(g.pos);
+			g.wait = Math.random() < 0.6 ? rand(0.8, 4) : 0;
 		} else {
-			g.pos = [g.pos[0] + dx / d * step, g.pos[1] + dy / d * step * 0.6];
+			g.pos = [g.pos[0] + dx / d * step, g.pos[1] + dy / d * step];
 		}
-		g.moving = true;
 	});
 }
 
 function updatePeople(dt, t) {
 	people.forEach(function (p) {
 		var g = p.group;
-		// lose Formation, jede Person schlendert ein bisschen eigen
-		var wob = p.cnf.kind === 'kid' ? 0.35 : 0.12;
-		var tx = g.pos[0] + p.slot[0] * unit + Math.sin(t * 0.7 + p.wander) * wob * unit;
-		var ty = g.pos[1] + p.slot[1] * unit * 0.6 + Math.cos(t * 0.5 + p.wander) * wob * unit * 0.3;
-		var dx = tx - p.pos[0], dy = ty - p.pos[1];
-		var d = Math.hypot(dx, dy);
-		var maxStep = g.speed * unit * dt * (p.cnf.kind === 'kid' ? 2.2 : 1.6);
-		var step = Math.min(d, maxStep, d * dt * 3);
-		if (d > 0.01) {
-			p.pos[0] += dx / d * step;
-			p.pos[1] += dy / d * step;
-		}
-		var speed = step / Math.max(dt, 0.001);
-		p.moving = Math.min(1, speed / (unit * 0.15));
-		if (Math.abs(dx) > unit * 0.05) p.dir = dx > 0 ? 1 : -1;
+		var kid = p.cnf.kind === 'kid';
+		// lose Formation, jede Person schlendert ein bisschen eigen (nur seitlich)
+		var wob = kid ? 0.3 : 0.1;
+		var tx = g.pos[0] + p.slot[0] * unit + Math.sin(t * 0.4 + p.wander) * wob * unit;
+		var ty = g.pos[1] + p.slot[1] * unit;
+		var maxV = g.speed * unit * (kid ? 1.8 : 1.4);
+		var dvx = (tx - p.pos[0]) * 2, dvy = (ty - p.pos[1]) * 2;
+		var dl = Math.hypot(dvx, dvy);
+		if (dl > maxV) { dvx = dvx / dl * maxV; dvy = dvy / dl * maxV; }
+		// hoch/runter höchstens ein Drittel so schnell wie seitwärts
+		var maxVy = Math.max(Math.abs(dvx) * 0.35, maxV * 0.08);
+		dvy = Math.max(-maxVy, Math.min(maxVy, dvy));
+		var k = Math.min(1, dt * 2.5);
+		p.vel[0] += (dvx - p.vel[0]) * k;
+		p.vel[1] += (dvy - p.vel[1]) * k;
+		p.pos[0] += p.vel[0] * dt;
+		p.pos[1] += p.vel[1] * dt;
+		var speed = Math.hypot(p.vel[0], p.vel[1]);
+		p.moving = Math.min(1, speed / (unit * 0.12));
+		if (Math.abs(p.vel[0]) > unit * 0.08) p.dir = p.vel[0] > 0 ? 1 : -1;
 		// Schrittfrequenz: kurze Beine machen schnellere Schritte
-		p.phase += step / (unit * p.cnf.h * 0.16);
+		p.phase += speed * dt / (unit * p.cnf.h * 0.09);
 	});
 }
 
 // ---------------------------------------------------------------------------
-// Figur zeichnen
+// Figur zeichnen: kleine, runde Knollen-Figuren
 // ---------------------------------------------------------------------------
+function eggPts(cx, cy, rx, ry, n, topNarrow) {
+	var pts = [];
+	for (var i = 0; i < n; i++) {
+		var a = i / n * Math.PI * 2;
+		var sy = Math.sin(a);
+		var w = rx * (sy < 0 ? 1 - topNarrow * -sy : 1);
+		pts.push([cx + Math.cos(a) * w, cy + sy * ry]);
+	}
+	return pts;
+}
+
 function personGeometry(p, depthScale) {
 	var c = p.cnf;
 	var s = unit * c.h * depthScale;   // Körpergröße in px
@@ -243,74 +279,82 @@ function personGeometry(p, depthScale) {
 	var elder = c.kind === 'elder';
 	var x = p.pos[0], y = p.pos[1];
 	var f = p.dir;
-	var swing = Math.sin(p.phase) * 0.5 * p.moving * (elder ? 0.6 : 1);
-	var bob = Math.abs(Math.cos(p.phase)) * 0.025 * s * p.moving;
+	var swing = Math.sin(p.phase) * 0.6 * p.moving * (elder ? 0.6 : 1);
+	var bob = Math.abs(Math.cos(p.phase)) * 0.02 * s * p.moving;
 
-	var legLen = s * (kid ? 0.40 : 0.45);
-	var headR = s * (kid ? 0.13 : 0.1);
-	var hip = [x, y - legLen - bob];
-	var lean = elder ? 0.18 : (c.stroller ? 0.1 : 0);
-	var torsoLen = s - legLen - headR * 2 - s * 0.03;
-	var neck = [hip[0] + Math.sin(lean) * torsoLen * f, hip[1] - Math.cos(lean) * torsoLen];
-	var head = [neck[0] + Math.sin(lean) * headR * f, neck[1] - headR * 1.05];
-	var shoulder = [hip[0] + (neck[0] - hip[0]) * 0.85, hip[1] + (neck[1] - hip[1]) * 0.85];
+	var legLen = s * (kid ? 0.17 : 0.2);
+	var hipY = y - legLen - bob;
+	var rx = s * (elder ? 0.2 : (kid ? 0.17 : 0.18));
+	var ry = s * (kid ? 0.2 : 0.24);
+	var headR = s * (kid ? 0.2 : 0.17);
+	var lean = elder ? 0.22 : (c.stroller ? 0.12 : 0);
+	// Vorbeugen: je höher, desto weiter nach vorne
+	function sx(px, py) { return px + (hipY - py) * lean * f; }
 
-	function leg(a) {
-		var knee = [hip[0] + Math.sin(a) * legLen * 0.5 * f, hip[1] + Math.cos(a) * legLen * 0.5];
-		var bend = Math.max(0, -Math.sin(p.phase + (a > 0 ? 0 : Math.PI))) * 0.5 * p.moving;
+	var bodyCy = hipY - ry * 0.7;
+	var bodyTop = bodyCy - ry;
+	var headCx = sx(x, bodyTop - headR * 0.6), headCy = bodyTop - headR * 0.6;
+
+	function leg(a, off) {
+		var hx = x + off * f;
+		var knee = [hx + Math.sin(a) * legLen * 0.5 * f, hipY + Math.cos(a) * legLen * 0.5];
+		var bend = Math.max(0, -Math.sin(p.phase + (a > 0 ? 0 : Math.PI))) * 0.6 * p.moving;
 		var a2 = a - bend;
 		var foot = [knee[0] + Math.sin(a2) * legLen * 0.5 * f, knee[1] + Math.cos(a2) * legLen * 0.5];
-		var toe = [foot[0] + legLen * 0.12 * f, foot[1]];
-		return [hip, knee, foot, toe];
+		var toe = [foot[0] + s * 0.07 * f, foot[1]];
+		return [[hx, hipY - s * 0.02], knee, foot, toe];
 	}
-	var armLen = s * 0.36;
+	var armLen = s * 0.22;
+	var shY = bodyCy - ry * 0.35;
+	var shoulder = [sx(x, shY) + rx * 0.2 * f, shY];
 	function arm(a) {
 		var elbow = [shoulder[0] + Math.sin(a) * armLen * 0.5 * f, shoulder[1] + Math.cos(a) * armLen * 0.5];
-		var a2 = a + 0.35;
+		var a2 = a + 0.4;
 		var hand = [elbow[0] + Math.sin(a2) * armLen * 0.5 * f, elbow[1] + Math.cos(a2) * armLen * 0.5];
 		return [shoulder, elbow, hand];
 	}
 
 	var lines = [];   // [punkte, geschlossen]
-	lines.push([circlePts(head[0], head[1], headR, 7), true]);
-	lines.push([[neck, [ (neck[0] + hip[0]) / 2, (neck[1] + hip[1]) / 2 ], hip], false]);
-	lines.push([leg(swing), false]);
-	lines.push([leg(-swing), false]);
+	lines.push([leg(swing, -s * 0.05), false]);
+	lines.push([leg(-swing, s * 0.05), false]);
+	var body = eggPts(x, bodyCy, rx, ry, 9, 0.25).map(function (pt) { return [sx(pt[0], pt[1]), pt[1]]; });
+	lines.push([body, true]);
+	lines.push([circlePts(headCx, headCy, headR, 8), true]);
+	// Knollennase und Augen, in Gehrichtung
+	var noseR = headR * (kid ? 0.2 : 0.3);
+	lines.push([circlePts(headCx + headR * 0.95 * f, headCy + headR * 0.12, noseR, 5), true]);
+	lines.push([[[headCx + headR * 0.45 * f, headCy - headR * 0.35], [headCx + headR * 0.45 * f, headCy - headR * 0.12]], false]);
+	lines.push([[[headCx + headR * 0.05 * f, headCy - headR * 0.33], [headCx + headR * 0.05 * f, headCy - headR * 0.1]], false]);
 
-	var extras = [];
 	if (c.stroller) {
 		// beide Hände am Kinderwagen, Kinderwagen vor der Person
-		var handle = [x + s * 0.32 * f, y - s * 0.5];
-		lines.push([[shoulder, [shoulder[0] + s * 0.17 * f, shoulder[1] + s * 0.14], handle], false]);
-		lines.push([[shoulder, [shoulder[0] + s * 0.15 * f, shoulder[1] + s * 0.17], handle], false]);
-		var bx0 = x + s * 0.38 * f, bx1 = x + s * 0.80 * f, by = y - s * 0.38, bb = y - s * 0.16;
-		lines.push([[handle, [bx0, by]], false]);                                              // Schiebestange
-		lines.push([[[bx0, by], [bx0, bb], [bx1, bb], [bx1, by - s * 0.02]], false]);          // Wanne
-		lines.push([[[bx1, by - s * 0.02], [bx1 - s * 0.03 * f, by - s * 0.16], [bx0 + s * 0.14 * f, by - s * 0.08]], false]); // Verdeck
-		lines.push([circlePts(bx0 + s * 0.08 * f, y - s * 0.06, s * 0.055, 6), true]);         // Räder
-		lines.push([circlePts(bx1 - s * 0.08 * f, y - s * 0.06, s * 0.055, 6), true]);
-		// Baby, schaut hervor (hin und wieder)
-		var babyHead = [bx0 + s * 0.17 * f, by - s * 0.03 - Math.max(0, Math.sin(p.phase * 0.13)) * s * 0.03];
-		lines.push([circlePts(babyHead[0], babyHead[1], s * 0.045, 6), true]);
+		var handle = [x + s * 0.42 * f, y - s * 0.42];
+		lines.push([[shoulder, [shoulder[0] + s * 0.14 * f, shoulder[1] + s * 0.06], handle], false]);
+		var bx0 = x + s * 0.48 * f, bx1 = x + s * 0.92 * f, by = y - s * 0.34, bb = y - s * 0.12;
+		lines.push([[handle, [bx0, by]], false]);
+		var basket = [[bx0, by], [bx0 + s * 0.02 * f, bb], [bx1 - s * 0.04 * f, bb], [bx1, by - s * 0.02]];
+		lines.push([basket, false]);
+		lines.push([[[bx1, by - s * 0.02], [bx1 - s * 0.05 * f, by - s * 0.2], [bx0 + s * 0.18 * f, by - s * 0.1]], false]);
+		lines.push([circlePts(bx0 + s * 0.09 * f, y - s * 0.055, s * 0.055, 6), true]);
+		lines.push([circlePts(bx1 - s * 0.09 * f, y - s * 0.055, s * 0.055, 6), true]);
+		var babyHead = [bx0 + s * 0.15 * f, by - s * 0.04 - Math.max(0, Math.sin(p.phase * 0.13)) * s * 0.03];
+		lines.push([circlePts(babyHead[0], babyHead[1], s * 0.065, 6), true]);
 		p.babyHead = babyHead;
 	} else {
-		lines.push([arm(0.15 - swing * 0.9), false]);
-		lines.push([arm(-0.1 + swing * 0.9), false]);
-	}
-	if (c.cane) {
-		var hand = arm(0.3)[2];
-		lines.push([[[hand[0], hand[1] - s * 0.03], hand, [hand[0] + s * 0.03 * f, y]], false]);
+		lines.push([arm(0.2 - swing * 0.9), false]);
 	}
 	if (c.hair === 'long') {
-		lines.push([[[head[0] - headR * 0.9 * f, head[1] - headR * 0.4], [head[0] - headR * 1.15 * f, head[1] + headR * 0.8], [head[0] - headR * 1.0 * f, head[1] + headR * 1.6]], false]);
-		lines.push([[[head[0] - headR * 0.6 * f, head[1] - headR * 0.85], [head[0] + headR * 0.4 * f, head[1] - headR * 1.15], [head[0] + headR * 0.95 * f, head[1] - headR * 0.3]], false]);
+		lines.push([[[headCx + headR * 0.3 * f, headCy - headR * 0.95], [headCx - headR * 0.6 * f, headCy - headR * 0.9], [headCx - headR * 1.15 * f, headCy + headR * 0.3], [headCx - headR * 1.0 * f, headCy + headR * 1.25]], false]);
 	} else if (c.hair === 'bun') {
-		lines.push([circlePts(head[0] - headR * 0.6 * f, head[1] - headR * 1.0, headR * 0.38, 5), true]);
+		lines.push([circlePts(headCx - headR * 0.55 * f, headCy - headR * 1.05, headR * 0.36, 5), true]);
 	} else if (c.hair === 'pigtails') {
-		lines.push([[[head[0] - headR * 0.9, head[1] - headR * 0.3], [head[0] - headR * 1.6, head[1] + headR * 0.1]], false]);
-		lines.push([[[head[0] + headR * 0.9, head[1] - headR * 0.3], [head[0] + headR * 1.6, head[1] + headR * 0.1]], false]);
+		lines.push([circlePts(headCx - headR * 1.05, headCy - headR * 0.35, headR * 0.28, 5), true]);
+		lines.push([circlePts(headCx + headR * 1.05, headCy - headR * 0.35, headR * 0.28, 5), true]);
+	} else if (c.kind === 'adult') {
+		// kurzer Haarbüschel
+		lines.push([[[headCx - headR * 0.4 * f, headCy - headR * 0.9], [headCx - headR * 0.1 * f, headCy - headR * 1.25], [headCx + headR * 0.15 * f, headCy - headR * 0.95]], false]);
 	}
-	p.headTop = [head[0], head[1] - headR];
+	p.headTop = [headCx, headCy - headR];
 	p.size = s;
 	return lines;
 }
@@ -321,7 +365,7 @@ function drawPerson(p) {
 	var b = bounds();
 	var depth = 0.8 + 0.35 * Math.max(0, Math.min(1, (p.pos[1] - b.y0) / (b.y1 - b.y0)));
 	var lines = personGeometry(p, depth);
-	var amt = Math.max(1, p.size * 0.018);
+	var amt = Math.max(0.8, p.size * 0.012);
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
 	for (var run = 0; run < 2; run++) {
@@ -358,7 +402,7 @@ function drawBubble(bub) {
 	var anchor = bub.baby && p.babyHead ? [p.babyHead[0], p.babyHead[1] - p.size * 0.06] : [p.headTop[0], p.headTop[1] - p.size * 0.04];
 	var pop = Math.min(1, bub.age / 0.15);
 	var fade = Math.min(1, (bub.life - bub.age) / 0.3);
-	var fs = Math.max(14, unit * (bub.baby ? 0.16 : 0.22)) * (0.6 + 0.4 * pop);
+	var fs = Math.max(14, unit * (bub.baby ? 0.2 : 0.26)) * (0.6 + 0.4 * pop);
 	ctx.font = 'bold ' + fs + 'px ' + fontStack;
 	var tw = ctx.measureText(bub.text).width;
 	var padX = fs * 0.55, padY = fs * 0.45;
@@ -388,10 +432,10 @@ function drawBubble(bub) {
 	ctx.fill();
 	ctx.lineWidth = 2;
 	for (var run = 0; run < 2; run++) {
-		ctx.strokeStyle = run === 0 ? bub.color : p.colors[0];
+		ctx.strokeStyle = run === 0 ? strongInk : p.colors[0];
 		strokeSmooth(jitter(outline, r, 2), true);
 	}
-	ctx.fillStyle = bub.color;
+	ctx.fillStyle = strongInk;
 	ctx.textBaseline = 'middle';
 	ctx.save();
 	ctx.translate(bx + bw / 2, by + bh / 2);
@@ -424,7 +468,7 @@ function resize() {
 	canvas.width = Math.round(W * dpr);
 	canvas.height = Math.round(H * dpr);
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	unit = Math.max(55, Math.min(150, Math.min(W, H) * 0.2));
+	unit = Math.max(45, Math.min(110, Math.min(W, H) * 0.13));
 	buildLogo();
 	if (!people.length) {
 		buildPeople();
@@ -432,7 +476,7 @@ function resize() {
 		var sx = W / oldW, sy = H / oldH;
 		groups.forEach(function (g) {
 			g.pos = [g.pos[0] * sx, g.pos[1] * sy];
-			g.target = randomTarget();
+			g.target = nextTarget(g.pos);
 		});
 		people.forEach(function (p) { p.pos = [p.pos[0] * sx, p.pos[1] * sy]; });
 	}
