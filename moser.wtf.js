@@ -270,6 +270,7 @@ function updatePeople(dt, t) {
 			return;
 		}
 		if (scene === 'emerging') { p.moving = 0; return; }
+		if (p.act) { if (scene === 'out') { updateActivity(p, dt); return; } p.act = null; p.poseArm = null; p.poseKick = 0; }
 		if (scene === 'sucking' && hole) {
 			// alle rennen zum Loch
 			var hx = hole.x - p.pos[0], hy = hole.y - p.pos[1];
@@ -406,7 +407,7 @@ function personGeometry(p, depthScale) {
 	}
 
 	var lines = [];   // [punkte, geschlossen]
-	lines.push([leg(swing + tuck * 1.4, -s * 0.05), false]);
+	lines.push([leg(swing + tuck * 1.4 + (p.poseKick || 0), -s * 0.05), false]);
 	lines.push([leg(-swing + tuck * 1.2, s * 0.05), false]);
 	var body = eggPts(x, bodyCy, rx, ry, 9, 0.25).map(function (pt) { return [sx(pt[0], pt[1]), pt[1]]; });
 	lines.push([body, true]);
@@ -414,7 +415,9 @@ function personGeometry(p, depthScale) {
 	lines = lines.concat(hair.back);
 	lines.push([circlePts(headCx, headCy, headR, 8), true]);
 	lines = lines.concat(hair.front);
-	lines.push([arm(p.tuck ? 0.2 + p.tuck * 1.6 : 0.2 - swing * 0.9), false]);
+	var armPts = arm(p.poseArm != null ? p.poseArm : (p.tuck ? 0.2 + p.tuck * 1.6 : 0.2 - swing * 0.9));
+	p.hand = armPts[2];
+	lines.push([armPts, false]);
 	p.headTop = [headCx, headCy - headR * 2.3];
 	p.rollCenter = [x, bodyCy];
 	p.size = s;
@@ -545,6 +548,203 @@ function babyGeometry(p, depthScale) {
 	return lines;
 }
 
+// ---------------------------------------------------------------------------
+// Lustige Sachen: ab und zu bleibt jemand stehen und macht etwas
+// ---------------------------------------------------------------------------
+var ACTS = {
+	sing:     { dur: 4.5 },
+	karate:   { dur: 3.5, say: ["Hiyaa!", "Hai!", "Kiai!"] },
+	hut:      { dur: 7 },
+	dig:      { dur: 5 },
+	flame:    { dur: 3.8, say: ["WTF!", "FEUER!"] },
+	jump:     { dur: 2.4 },
+	juggle:   { dur: 4.5 },
+	handstand:{ dur: 3.5 },
+	sleep:    { dur: 5.5 },
+	dance:    { dur: 4.5 }
+};
+var nextAct = 3;
+
+function say(p, text) {
+	bubbles = bubbles.filter(function (b) { return b.person !== p; });
+	bubbles.push({ person: p, text: text, age: 0, life: 1.6, seed: Math.floor(rand(1, 1e6)), color: pick(inkColors) });
+}
+
+function startActivity() {
+	var free = people.filter(function (q) { return !q.hidden && !q.act && !q.flipping && !q.fall && !q.emerge; });
+	if (!free.length || people.filter(function (q) { return q.act; }).length >= 3) return;
+	var p = pick(free);
+	var types = p.cnf.kind === 'baby' ? ['sleep', 'jump', 'dance'] : Object.keys(ACTS);
+	var type = pick(types);
+	p.act = { type: type, t: 0, dur: ACTS[type].dur, seed: Math.floor(rand(1, 1e6)) };
+	p.vel = [0, 0];
+	p.group.wait = Math.max(p.group.wait, p.act.dur + 0.3);
+	if (ACTS[type].say) say(p, pick(ACTS[type].say));
+}
+
+// setzt die Pose der Figur, solange sie beschäftigt ist
+function updateActivity(p, dt) {
+	var a = p.act, t = (a.t += dt), u = t / a.dur;
+	var ramp = Math.min(1, t / 0.4, (a.dur - t) / 0.4);
+	p.moving = 0; p.tuck = 0; p.hop = 0; p.rollAngle = 0; p.poseArm = null; p.poseKick = 0;
+	switch (a.type) {
+	case 'sing':
+		p.rollAngle = Math.sin(t * 4) * 0.12;
+		p.poseArm = 2.3 + Math.sin(t * 6) * 0.25;
+		break;
+	case 'karate':
+		var c = (t % 0.7) / 0.7, k = Math.floor(t / 0.7) % 2;
+		if (k === 0) p.poseArm = 0.3 + 1.3 * Math.sin(Math.PI * c);
+		else { p.poseKick = 1.5 * Math.sin(Math.PI * c); p.poseArm = 0.9; }
+		break;
+	case 'hut':
+		p.poseArm = t < a.dur - 1.5 ? 1.0 + Math.abs(Math.sin(t * 9)) * 0.9 : 2.4;
+		break;
+	case 'dig':
+		p.poseArm = 0.7 + Math.sin(t * 7) * 0.45;
+		break;
+	case 'flame':
+		p.poseArm = 1.45 + Math.sin(t * 30) * 0.03;
+		break;
+	case 'jump':
+		var cj = (t % 0.8) / 0.8;
+		p.hop = Math.sin(Math.PI * cj) * unit * 0.5;
+		p.tuck = Math.sin(Math.PI * cj) * 0.5;
+		p.poseArm = 2.7;
+		break;
+	case 'juggle':
+		p.poseArm = 1.2 + Math.sin(t * 13) * 0.3;
+		break;
+	case 'handstand':
+		p.rollAngle = Math.PI * ramp * p.dir;
+		p.hop = unit * p.cnf.h * 0.22 * ramp;
+		p.poseKick = Math.sin(t * 6) * 0.4 * ramp;
+		p.poseArm = 2.9;
+		break;
+	case 'sleep':
+		p.rollAngle = -Math.PI / 2 * p.dir * ramp;
+		p.hop = -unit * p.cnf.h * 0.2 * ramp;
+		break;
+	case 'dance':
+		if (Math.floor(t / 0.45) !== Math.floor((t - dt) / 0.45)) p.dir = -p.dir;
+		p.hop = Math.abs(Math.sin(t * 7)) * unit * 0.08;
+		p.rollAngle = Math.sin(t * 7) * 0.2;
+		p.poseArm = 2.6 * Math.abs(Math.sin(t * 3.5));
+		p.poseKick = Math.max(0, Math.sin(t * 7)) * 0.6;
+		break;
+	}
+	if (t >= a.dur) { p.act = null; p.rollAngle = 0; p.hop = 0; p.tuck = 0; p.poseArm = null; p.poseKick = 0; }
+}
+
+// Kritzel-Strich für Requisiten
+function prop(pts, closed, color, fill, r) {
+	ctx.strokeStyle = color;
+	ctx.lineWidth = 2;
+	strokeSmooth(jitter(pts, r, Math.max(0.8, unit * 0.012)), closed, fill || null);
+}
+
+// Requisiten hinter der Figur (Hütte, Loch)
+function drawActivityBack(p) {
+	var a = p.act;
+	if (!a) return;
+	var r = prng(a.seed + boilTick);
+	var s = p.size, x = p.pos[0], y = p.pos[1], f = p.dir, t = a.t;
+	if (a.type === 'hut') {
+		var hx = x + f * s * 0.85, w = s * 0.42, h = s * 0.5;
+		var segs = [
+			[[hx - w, y], [hx + w, y]],
+			[[hx - w, y], [hx - w, y - h]],
+			[[hx + w, y], [hx + w, y - h]],
+			[[hx - w * 1.2, y - h], [hx, y - h * 1.75]],
+			[[hx, y - h * 1.75], [hx + w * 1.2, y - h]],
+			[[hx - w * 1.2, y - h], [hx + w * 1.2, y - h]],
+			[[hx - w * 0.25, y], [hx - w * 0.25, y - h * 0.6], [hx + w * 0.25, y - h * 0.6], [hx + w * 0.25, y]]
+		];
+		var prog = Math.min(1, t / (a.dur - 1.5)) * segs.length;
+		var fade = Math.min(1, (a.dur - t) / 0.5);
+		ctx.globalAlpha = fade;
+		if (prog >= segs.length) {
+			prop([[hx - w, y], [hx - w, y - h], [hx - w * 1.2, y - h], [hx, y - h * 1.75], [hx + w * 1.2, y - h], [hx + w, y - h], [hx + w, y]], true, p.colors[0], p.colors[1], r);
+		}
+		for (var i = 0; i < segs.length && i < prog; i++) {
+			var sg = segs[i].map(function (q) { return q.slice(); });
+			var part = Math.min(1, prog - i);
+			if (part < 1) { var L = sg.length - 1, A = sg[L - 1]; sg[L] = [A[0] + (sg[L][0] - A[0]) * part, A[1] + (sg[L][1] - A[1]) * part]; }
+			prop(sg, false, p.colors[i % 2], null, r);
+		}
+		ctx.globalAlpha = 1;
+	} else if (a.type === 'dig') {
+		var gx = x + f * s * 0.5, rx = s * 0.32 * Math.min(1, t / (a.dur * 0.7));
+		var fade2 = Math.min(1, (a.dur - t) / 0.5);
+		ctx.globalAlpha = fade2;
+		if (rx > 1) prop(circlePts(gx, y, rx, 10).map(function (q) { return [q[0], y + (q[1] - y) * 0.35]; }), true, strongInk, 'rgba(0,0,0,0.7)', r);
+		// Erdbrocken fliegen nach hinten
+		for (var k = 0; k < 6; k++) {
+			var age = (t * 1.6 + k / 6) % 1;
+			var dx = -f * s * (0.2 + age * 0.9), dy = -Math.sin(Math.PI * age) * s * 0.6;
+			prop(circlePts(gx + dx, y - s * 0.05 + dy, s * 0.035, 5), true, p.colors[1], p.colors[1], r);
+		}
+		ctx.globalAlpha = 1;
+	}
+}
+
+// Requisiten vor der Figur
+function drawActivityFront(p) {
+	var a = p.act;
+	if (!a || !p.hand) return;
+	var r = prng(a.seed * 3 + boilTick);
+	var s = p.size, x = p.pos[0], y = p.pos[1], f = p.dir, t = a.t, hd = p.hand;
+	var i, k;
+	if (a.type === 'sing') {
+		for (k = 0; k <= Math.floor(t / 0.45); k++) {
+			var age = t - k * 0.45;
+			if (age > 2.2) continue;
+			ctx.globalAlpha = Math.max(0, 1 - age / 2.2);
+			var nx = p.headTop[0] + f * s * 0.25 + Math.sin(age * 3 + k) * s * 0.15, ny = p.headTop[1] + s * 0.2 - age * s * 0.45;
+			var nr = s * 0.045;
+			prop(circlePts(nx, ny, nr, 6), true, p.colors[k % 2], p.colors[k % 2], r);
+			prop([[nx + nr, ny], [nx + nr, ny - s * 0.16], [nx + nr + s * 0.07, ny - s * 0.11]], false, p.colors[k % 2], null, r);
+		}
+		ctx.globalAlpha = 1;
+	} else if (a.type === 'dig') {
+		var gx = x + f * s * 0.5;
+		var tip = [gx - f * s * 0.05, y - s * 0.02 - Math.max(0, Math.sin(t * 7)) * s * 0.15];
+		prop([hd, tip], false, p.colors[1], null, r);
+		prop([[tip[0] - s * 0.06, tip[1]], [tip[0] - s * 0.05, tip[1] + s * 0.1], [tip[0] + s * 0.05, tip[1] + s * 0.1], [tip[0] + s * 0.06, tip[1]]], true, p.colors[1], p.colors[1], r);
+	} else if (a.type === 'flame') {
+		var noz = [hd[0] + f * s * 0.3, hd[1] - s * 0.02];
+		prop([[hd[0] - f * s * 0.08, hd[1] - s * 0.05], [hd[0] - f * s * 0.08, hd[1] + s * 0.06], noz], true, p.colors[1], p.colors[0], r);
+		if (t > 0.4 && t < a.dur - 0.3) {
+			for (i = 0; i < 5; i++) {
+				var L = s * (0.9 + 0.35 * Math.sin(t * 17 + i * 1.3)) * (1 - i * 0.12);
+				var spread = s * (0.12 - i * 0.015);
+				var pts = [noz];
+				for (k = 1; k <= 5; k++) pts.push([noz[0] + f * L * k / 5, noz[1] - spread * Math.sin(Math.PI * k / 5) + Math.sin(t * 25 + k + i) * s * 0.03]);
+				for (k = 4; k >= 1; k--) pts.push([noz[0] + f * L * k / 5 * 0.95, noz[1] + spread * Math.sin(Math.PI * k / 5) + Math.sin(t * 23 + k * 2 + i) * s * 0.03]);
+				var col = inkColors[(i + p.id) % inkColors.length];
+				prop(pts, true, col, col, r);
+			}
+		}
+	} else if (a.type === 'juggle') {
+		var js = Math.max(s, unit * 0.8);
+		var jx = hd[0] + f * js * 0.08, jy = hd[1] - js * 0.05;
+		for (i = 0; i < 3; i++) {
+			var ph = t * 1.6 + i / 3;
+			var bx = jx + Math.cos(ph * Math.PI * 2) * js * 0.22, by = jy - Math.abs(Math.sin(ph * Math.PI * 2)) * js * 0.55;
+			prop(circlePts(bx, by, js * 0.055, 6), true, inkColors[i % inkColors.length], inkColors[i % inkColors.length], r);
+		}
+	} else if (a.type === 'sleep') {
+		for (k = 0; k <= Math.floor(t / 0.8); k++) {
+			var za = t - k * 0.8;
+			if (za > 2.4 || t < 0.6) continue;
+			ctx.globalAlpha = Math.max(0, 1 - za / 2.4);
+			var zs = s * (0.06 + za * 0.04), zx = x - f * s * 0.35 + za * s * 0.12, zy = y - s * 0.35 - za * s * 0.3;
+			prop([[zx - zs, zy - zs], [zx + zs, zy - zs], [zx - zs, zy + zs], [zx + zs, zy + zs]], false, p.colors[1], null, r);
+		}
+		ctx.globalAlpha = 1;
+	}
+}
+
 var boilTick = 0;
 
 function drawPerson(p) {
@@ -553,6 +753,7 @@ function drawPerson(p) {
 	var depth = 0.8 + 0.35 * Math.max(0, Math.min(1, (p.pos[1] - b.y0) / (b.y1 - b.y0)));
 	var lines = personGeometry(p, depth);
 	var amt = Math.max(0.8, p.size * 0.012);
+	drawActivityBack(p);
 	var rotating = Math.abs(p.rollAngle || 0) > 0.001 || (p.hop || 0) > 0.01 || p.fall || p.emerge;
 	if (rotating) {
 		var c = p.rollCenter;
@@ -574,6 +775,7 @@ function drawPerson(p) {
 		}
 	}
 	if (rotating) ctx.restore();
+	drawActivityFront(p);
 }
 
 // ---------------------------------------------------------------------------
@@ -783,6 +985,7 @@ function frame(now) {
 	updateHole(dt);
 	updateScene(dt);
 
+	if (scene === 'out' && time > nextAct) { startActivity(); nextAct = time + rand(1.5, 4); }
 	var visible = people.filter(function (p) { return !p.hidden && !p.fall; });
 	if (time > nextShout && visible.length && scene !== 'gone') {
 		shout(pick(visible));
